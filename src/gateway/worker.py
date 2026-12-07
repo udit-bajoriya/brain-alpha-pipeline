@@ -308,5 +308,6 @@ class SimulationWorker:
 
     async def run_soak_loop(self, *, stop_event: asyncio.Event | None = None) -> None:
         while stop_event is None or not stop_event.is_set():
-            await self.run_once()
+            res = await self.run_once()
+            print(f"[worker] {res}", flush=True)
             await asyncio.sleep(2.0)
