@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
+import re
 from typing import Any
 
 import yaml
@@ -27,8 +28,24 @@ def _parse_iso_date(raw: Any) -> date | None:
         return None
 
 
+_DEFAULT_UNIVERSES: dict[str, str] = {
+    "USA": "TOP3000",
+    "EUR": "TOP2500",
+    "ASI": "MINVOL1M",
+    "GLB": "TOP3000",
+    "CHN": "TOP2000U",
+    "JPN": "TOP1600",
+    "AMR": "TOP600",
+    "DEU": "TOP3000",
+    "GBR": "TOP3000",
+}
+
+_REGION_RE = re.compile(r"\b(USA|EUR|ASI|GLB|CHN|JPN|AMR|DEU|GBR)\b")
+_DELAY_RE = re.compile(r"(?:\bDelay[\s:-]*|\bD)([01])\b", re.IGNORECASE)
+
+
 def parse_brain_themes_payload(payload: Any) -> list[dict[str, Any]]:
-    """Isolated schema adapter for BRAIN_THEMES_ENDPOINT responses (Item 5).
+    """Isolated schema adapter for BRAIN_THEMES_ENDPOINT (/users/self/themes) responses (Item 5).
 
     Adapt only this function if BRAIN changes field names on its themes endpoint.
     """
@@ -43,28 +60,60 @@ def parse_brain_themes_payload(payload: Any) -> list[dict[str, Any]]:
     for item in raw_items:
         if not isinstance(item, dict):
             continue
+        # Only track Power Pool themes in powerpool_themes when powerPool boolean is present
+        if "powerPool" in item and not bool(item.get("powerPool")):
+            continue
+
         theme_id = str(item.get("id") or item.get("theme_id") or "").strip()
         if not theme_id:
             continue
 
+        name = str(item.get("name") or item.get("title") or theme_id)
+        req_text = str(item.get("requirements") or "")
         settings_blk = item.get("settings") or {}
-        datasets = (
+
+        region = item.get("region") or settings_blk.get("region")
+        if not region:
+            reg_match = _REGION_RE.search(f"{name} {req_text}")
+            region = reg_match.group(1) if reg_match else "USA"
+        region = str(region).upper()
+
+        delay_val = item.get("delay") if item.get("delay") is not None else settings_blk.get("delay")
+        if delay_val is None:
+            del_match = _DELAY_RE.search(f"{name} {req_text}")
+            delay_val = int(del_match.group(1)) if del_match else 1
+        delay = int(delay_val)
+
+        universe = str(
+            item.get("universe")
+            or settings_blk.get("universe")
+            or _DEFAULT_UNIVERSES.get(region, "TOP3000")
+        )
+
+        raw_datasets = (
             item.get("eligible_datasets")
             or item.get("datasets")
             or item.get("datasetIds")
+            or item.get("recommendedDatasets")
             or []
         )
-        if isinstance(datasets, dict):
-            datasets = list(datasets.keys())
+        if isinstance(raw_datasets, dict):
+            datasets = [str(k) for k in raw_datasets.keys()]
+        else:
+            datasets = [
+                str(d["id"]) if isinstance(d, dict) and d.get("id") else str(d)
+                for d in raw_datasets
+                if d
+            ]
 
         parsed.append(
             {
                 "theme_id": theme_id,
-                "name": str(item.get("name") or item.get("title") or theme_id),
-                "region": str(item.get("region") or settings_blk.get("region") or "USA"),
-                "delay": int(item.get("delay") if item.get("delay") is not None else settings_blk.get("delay", 1)),
-                "universe": str(item.get("universe") or settings_blk.get("universe") or "TOP3000"),
-                "eligible_datasets": [str(d) for d in datasets],
+                "name": name,
+                "region": region,
+                "delay": delay,
+                "universe": universe,
+                "eligible_datasets": datasets,
                 "required_neutralization": (
                     item.get("required_neutralization")
                     or item.get("neutralization")
@@ -309,6 +358,18 @@ class ThemeSyncManager:
 
         alpha = await self.submitter.fetch_alpha_details(str(outcomes[0]["alpha"]))
         returned_themes = alpha.get("themes") or []
+        if not returned_themes:
+            chk_resp = await self.auth.request_with_202_poll(
+                "GET", f"/alphas/{outcomes[0]['alpha']}/check"
+            )
+            if chk_resp.status_code == 200 and chk_resp.content:
+                for chk in (chk_resp.json().get("is") or {}).get("checks", []):
+                    if str(chk.get("name", "")).upper() == "MATCHES_THEMES" and isinstance(
+                        chk.get("themes"), list
+                    ):
+                        returned_themes = chk["themes"]
+                        break
+
         min_mult = float(
             self.settings.funnel.get("stage3", {}).get("min_theme_multiplier", 1.0)
         )

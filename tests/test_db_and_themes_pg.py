@@ -48,7 +48,7 @@ async def test_postgres_theme_sync_canary_expiry_and_failsafe(tmp_path: Path, mo
                 return httpx.Response(201, headers={"Set-Cookie": "t=xyz; Path=/"})
             if request.url.path == "/users/self":
                 return httpx.Response(200, json={"id": "u1"})
-            if request.url.path == "/themes":
+            if request.url.path in ("/themes", "/users/self/themes"):
                 return httpx.Response(
                     200,
                     json={

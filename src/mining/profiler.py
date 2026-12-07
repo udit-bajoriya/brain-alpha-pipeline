@@ -284,6 +284,14 @@ class BrainProfiler:
                 universe = theme["universe"] if theme else tpl["universe"]
                 delay = int(theme["delay"]) if theme else int(tpl["delay"])
                 theme_datasets = (theme.get("eligible_datasets") or []) if theme else []
+                if theme:
+                    existing_theme_fields = await self.db.query_fields(
+                        region=region, delay=delay, universe=universe, limit=1
+                    )
+                    if not existing_theme_fields:
+                        await self.sync_fields(
+                            region=region, delay=delay, universe=universe, limit=300
+                        )
                 neutralization = (
                     (theme.get("required_neutralization") if theme else None)
                     or tpl.get("neutralization")
@@ -300,10 +308,23 @@ class BrainProfiler:
                         delay=delay,
                         universe=universe,
                         field_types=sspec.get("types"),
-                        dataset_ids=theme_datasets or None,
+                        dataset_ids=(
+                            theme_datasets
+                            if (theme_datasets and not sspec.get("field_ids"))
+                            else None
+                        ),
                         field_ids=sspec.get("field_ids"),
                         limit=int(sspec.get("limit", 20)),
                     )
+                    if not rows and theme_datasets:
+                        rows = await self.db.query_fields(
+                            region=region,
+                            delay=delay,
+                            universe=universe,
+                            field_types=sspec.get("types"),
+                            field_ids=sspec.get("field_ids"),
+                            limit=int(sspec.get("limit", 20)),
+                        )
                     if not rows:
                         missing_slot = True
                         break

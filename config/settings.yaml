@@ -16,7 +16,7 @@ database:
 
 brain_api:
   base_url: "https://api.worldquantbrain.com"
-  themes_endpoint: "/themes"
+  themes_endpoint: "/users/self/themes"
   request_timeout_sec: 30.0
   # Tier-configurable batch & concurrency caps (FIX-04)
   max_batch_size: 10

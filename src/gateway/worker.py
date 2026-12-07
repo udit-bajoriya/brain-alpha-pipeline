@@ -21,9 +21,33 @@ from src.mining.funnel import FunnelEngine
 from src.mining.portfolio_gate import PortfolioGate
 
 
-def extract_alpha_metrics(alpha_payload: dict[str, Any]) -> dict[str, Any]:
+def extract_themes_from_alpha(
+    alpha_payload: dict[str, Any],
+    check_payload: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    direct = alpha_payload.get("themes")
+    if isinstance(direct, list) and direct:
+        return direct
+    for src_blk in (check_payload or {}, alpha_payload):
+        checks = (src_blk.get("is") or {}).get("checks") or src_blk.get("checks") or []
+        for chk in checks:
+            if str(chk.get("name", "")).upper() == "MATCHES_THEMES" and isinstance(chk.get("themes"), list):
+                if chk["themes"]:
+                    return chk["themes"]
+    return []
+
+
+def extract_alpha_metrics(
+    alpha_payload: dict[str, Any],
+    check_payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     is_block = alpha_payload.get("is") or {}
-    checks = is_block.get("checks") or alpha_payload.get("checks") or []
+    checks = (
+        ((check_payload or {}).get("is") or {}).get("checks")
+        or is_block.get("checks")
+        or alpha_payload.get("checks")
+        or []
+    )
     return {
         "brain_alpha_id": alpha_payload.get("id"),
         "sharpe": is_block.get("sharpe"),
@@ -36,7 +60,7 @@ def extract_alpha_metrics(alpha_payload: dict[str, Any]) -> dict[str, Any]:
         "sub_universe_sharpe": _extract_check_value(checks, "LOW_SUB_UNIVERSE_SHARPE"),
         "investability_sharpe": _extract_check_value(checks, "LOW_INVESTABILITY_CONSTRAINED_SHARPE"),
         "is_checks_json": checks,
-        "themes_json": alpha_payload.get("themes") or [],
+        "themes_json": extract_themes_from_alpha(alpha_payload, check_payload),
     }
 
 
@@ -204,7 +228,15 @@ class SimulationWorker:
 
             alpha_id = str(outcome["alpha"])
             alpha_details = await self.submitter.fetch_alpha_details(alpha_id)
-            metrics = extract_alpha_metrics(alpha_details)
+            check_payload: dict[str, Any] | None = None
+            if sim["track"] == "POWER_POOL" and int(sim["stage"]) == 3:
+                try:
+                    chk_resp = await self.auth.request_with_202_poll("GET", f"/alphas/{alpha_id}/check")
+                    if chk_resp.status_code == 200 and chk_resp.content:
+                        check_payload = chk_resp.json()
+                except Exception:
+                    check_payload = None
+            metrics = extract_alpha_metrics(alpha_details, check_payload=check_payload)
             await self.db.mark_simulation_completed(sim["sim_id"], metrics)
             stats["completed"] += 1
 

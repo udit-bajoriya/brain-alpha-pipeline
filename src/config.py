@@ -29,7 +29,7 @@ def _load_dotenv_if_present(env_path: Path) -> None:
 
 class BrainApiConfig(BaseModel):
     base_url: str = "https://api.worldquantbrain.com"
-    themes_endpoint: str = "/themes"
+    themes_endpoint: str = "/users/self/themes"
     request_timeout_sec: float = 30.0
     max_batch_size: int = 10
     max_concurrent_sims: int = 3
