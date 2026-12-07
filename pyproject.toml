@@ -1,0 +1,43 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "brain-alpha-pipeline"
+version = "0.1.0"
+description = "Hybrid WorldQuant BRAIN alpha-mining pipeline for Regular and Power Pool alphas"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "asyncpg>=0.29.0",
+  "cryptography>=42.0.0",
+  "httpx>=0.27.0",
+  "keyring>=25.0.0",
+  "numpy>=1.26.0",
+  "pandas>=2.2.0",
+  "pyarrow>=16.0.0",
+  "pydantic>=2.7.0",
+  "pydantic-settings>=2.2.0",
+  "pyyaml>=6.0.1",
+  "typer>=0.12.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.2.0",
+  "pytest-asyncio>=0.23.6",
+]
+
+[project.scripts]
+brainctl = "src.cli.brainctl:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+  "integration: tests requiring live WorldQuant BRAIN, PostgreSQL, or Ollama services",
+]

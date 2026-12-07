@@ -1,0 +1,26 @@
+# Secrets & local environment
+.env
+.env.*
+!config/.env.example
+*.enc
+*.key
+*.pem
+
+# Python virtual environments & caches
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Runtime data, Parquet returns, telemetry & logs
+data/
+*.parquet
+*.jsonl
+*.log
+
+# OS files
+.DS_Store

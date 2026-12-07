@@ -1,0 +1,134 @@
+# WorldQuant BRAIN Hybrid Alpha-Mining Pipeline Configuration
+
+app:
+  name: "brain-alpha-pipeline"
+  data_dir: "data"
+  pnl_dir: "data/pnl"
+  telemetry_dir: "data/telemetry"
+  cookie_store_path: "data/brain_cookies.enc"
+  keychain_service: "brain-alpha-pipeline"
+
+database:
+  dsn_env: "POSTGRES_DSN"
+  default_dsn: "postgresql://uditbajoriya@127.0.0.1:5432/brain_alpha"
+  min_pool_size: 2
+  max_pool_size: 10
+
+brain_api:
+  base_url: "https://api.worldquantbrain.com"
+  themes_endpoint: "/themes"
+  request_timeout_sec: 30.0
+  # Tier-configurable batch & concurrency caps (FIX-04)
+  max_batch_size: 10
+  max_concurrent_sims: 3
+  sim_poll_interval_sec: 3.0
+  sim_poll_timeout_sec: 600.0
+  # Async correlation endpoint cooldowns (FIX-04)
+  correlation_poll_interval_sec: 2.0
+  correlation_cooldown_sec: 5.0
+  correlation_max_retries: 10
+  # Persona / Biometric Auth (FIX-03)
+  auto_open_browser: true
+  auto_resume_on_persona: true
+  persona_poll_interval_sec: 15.0
+  persona_timeout_sec: 600.0
+
+tracks:
+  regular:
+    enabled: true
+    regions: ["USA", "EUR", "ASI", "GLB"]
+    default_universes:
+      USA: "TOP3000"
+      EUR: "TOP2500"
+      ASI: "MINVOL1M"
+      GLB: "TOP3000"
+    max_local_sc: 0.70
+  power_pool:
+    enabled: true
+    regions: ["USA", "EUR", "ASI", "GLB"]
+    max_ops_post_wrap: 8
+    stage1_max_ops_raw: 6
+    stage1_max_ops_with_sign_absorption: 7
+    max_unique_fields: 3
+    excluded_backfill_ops: ["ts_backfill", "group_backfill"]
+    grouping_fields:
+      ["country", "industry", "subindustry", "currency", "market", "sector", "exchange"]
+    max_local_sc: 0.50
+    monthly_pure_quota_cap: 15
+
+simulation_defaults:
+  instrumentType: "EQUITY"
+  delay: 1
+  neutralization: "SUBINDUSTRY"
+  decay: 4
+  truncation: 0.08
+  pasteurization: "ON"
+  nanHandling: "ON"
+  unitHandling: "VERIFY"
+  maxTrade: "OFF"
+  language: "FASTEXPR"
+  visualization: false
+
+funnel:
+  # FIX-09 parameterized thresholds
+  stage1:
+    min_abs_sharpe: 0.60
+    max_turnover: 0.85
+    min_coverage: 0.75
+    wait_for_sign_flip_before_stage2: true
+  stage2:
+    annualization_factor: 252
+    dsr_unit: "daily"
+    min_dsr_prob: 0.95
+    ledger_trial_floor: 100
+  stage3:
+    relative_plateau_retention: 0.78
+    regular_sharpe_floor: 1.58
+    power_pool_sharpe_floor: 1.00
+    two_year_ratio_default: 0.70
+    two_year_ratio_low_corr: 0.55
+    low_corr_cutoff: 0.25
+    max_single_year_pnl_share: 0.35
+    min_theme_multiplier: 1.0
+  combo_ir:
+    weighting: "equal"
+    turnover_cost_bps: 10.0
+
+theme_sync:
+  schedule_time: "07:30"
+  expiring_soon_hours: 48
+  force_on_first_of_month: true
+  canary_enabled: true
+  themes_override_path: "config/themes.yaml"
+
+llm:
+  ollama_url: "http://127.0.0.1:11434"
+  model_alias: "brain-local"
+  candidate_models: ["brain-bonsai", "brain-gemma"]
+  num_ctx: 4096
+  think: false
+  repair_temperature: 0.2
+  mutation_temperature: 0.7
+  request_timeout_sec: 120.0
+  # Phase 2 Hydrogen Medium daily batch stub config (FIX-05)
+  hydrogen_batch_time: "08:00"
+  daily_api_token_budget: 15000
+
+bandit:
+  gamma: 0.99
+  exploration_ratio: 0.15
+  regular_weights:
+    w1_fitness: 0.40
+    w2_stability: 0.30
+    w3_uniqueness: 0.20
+    w4_crowding: 0.10
+  power_pool_weights:
+    v1_delta_combo_ir: 0.45
+    v2_uniqueness: 0.25
+    v3_dd_overlap: 0.15
+    v4_turnover: 0.15
+
+notifications:
+  macos_sound_alert: true
+  telegram_bot_token_env: "TELEGRAM_BOT_TOKEN"
+  telegram_chat_id_env: "TELEGRAM_CHAT_ID"

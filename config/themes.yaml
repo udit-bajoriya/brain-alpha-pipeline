@@ -1,0 +1,16 @@
+# Optional manual theme overrides/additions merged on top of BRAIN API theme sync.
+# Entries here override matching theme_id fields returned by BRAIN_THEMES_ENDPOINT
+# or add manually configured Power Pool themes awaiting canary verification.
+themes: []
+# Example entry:
+#   - theme_id: "pp_usa_example_theme"
+#     name: "USA Fundamental Revisions"
+#     region: "USA"
+#     delay: 1
+#     universe: "TOP3000"
+#     eligible_datasets: ["fundamental6", "analyst4"]
+#     required_neutralization: "SUBINDUSTRY"
+#     start_date: "2026-12-01"
+#     end_date: "2026-12-31"
+#     multiplier: 1.0
+#     canary_expr: "rank(ts_delta({field}, 20))"

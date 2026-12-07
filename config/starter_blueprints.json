@@ -1,0 +1,104 @@
+[
+  {
+    "track": "POWER_POOL",
+    "template_family": "pp_ts_rank_group_norm",
+    "template_expr": "group_neutralize(ts_rank({f1}, {d1}), {grp})",
+    "hypothesis": "Cross-sectional group-neutralized time-series rank captures persistent asset anomalies within 2 operators.",
+    "region": "USA",
+    "universe": "TOP3000",
+    "delay": 1,
+    "neutralization": "SUBINDUSTRY",
+    "decay": 4,
+    "truncation": 0.08,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 25},
+      "d1": [5, 20, 60, 120],
+      "grp": ["subindustry", "industry"]
+    }
+  },
+  {
+    "track": "POWER_POOL",
+    "template_family": "pp_rank_ratio_delta",
+    "template_expr": "rank(ts_delta({f1}, {d1}) / (ts_std_dev({f1}, {d2}) + 1e-6))",
+    "hypothesis": "Volatility-scaled signal innovation rank captures risk-adjusted information shock while keeping operator budget <= 5.",
+    "region": "USA",
+    "universe": "TOP3000",
+    "delay": 1,
+    "neutralization": "SUBINDUSTRY",
+    "decay": 4,
+    "truncation": 0.08,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 20},
+      "d1": [5, 20, 60],
+      "d2": [20, 60, 120]
+    }
+  },
+  {
+    "track": "POWER_POOL",
+    "template_family": "pp_two_field_spread",
+    "template_expr": "rank({f1}) - rank({f2})",
+    "hypothesis": "Cross-field rank spread captures relative valuation or sentiment divergence with sign-absorption invariance.",
+    "region": "USA",
+    "universe": "TOP3000",
+    "delay": 1,
+    "neutralization": "SUBINDUSTRY",
+    "decay": 4,
+    "truncation": 0.08,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 15},
+      "f2": {"types": ["MATRIX", "VECTOR"], "limit": 15}
+    }
+  },
+  {
+    "track": "POWER_POOL",
+    "template_family": "pp_ts_corr_momentum",
+    "template_expr": "group_rank(ts_corr({f1}, {f2}, {d1}), {grp})",
+    "hypothesis": "Rolling co-movement between fundamental/market fields ranks intra-industry decoupling.",
+    "region": "USA",
+    "universe": "TOP3000",
+    "delay": 1,
+    "neutralization": "INDUSTRY",
+    "decay": 4,
+    "truncation": 0.08,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 15},
+      "f2": {"types": ["MATRIX"], "field_ids": ["close", "returns", "volume", "vwap"], "limit": 4},
+      "d1": [20, 60, 120],
+      "grp": ["subindustry", "sector"]
+    }
+  },
+  {
+    "track": "REGULAR",
+    "template_family": "reg_regime_gated_reversion",
+    "template_expr": "if_else(ts_mean({f2}, 40) > ts_mean({f2}, 120), rank(ts_zscore({f1}, {d1})), 0)",
+    "hypothesis": "Regime-conditioned z-score reversion trades only during smoothed liquidity/activity expansion without stale lock-in.",
+    "region": "USA",
+    "universe": "TOP3000",
+    "delay": 1,
+    "neutralization": "SUBINDUSTRY",
+    "decay": 6,
+    "truncation": 0.08,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 20},
+      "f2": {"types": ["MATRIX"], "field_ids": ["volume", "adv20"], "limit": 2},
+      "d1": [10, 20, 60]
+    }
+  },
+  {
+    "track": "REGULAR",
+    "template_family": "reg_ts_regression_residual",
+    "template_expr": "rank(ts_regression({f1}, {f2}, {d1}, rettype=0))",
+    "hypothesis": "Orthogonal residual of signal against market/price factor isolates pure idiosyncratic alpha.",
+    "region": "USA",
+    "universe": "TOP3000",
+    "delay": 1,
+    "neutralization": "SUBINDUSTRY",
+    "decay": 4,
+    "truncation": 0.08,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 20},
+      "f2": {"types": ["MATRIX"], "field_ids": ["returns", "close", "vwap"], "limit": 3},
+      "d1": [20, 60, 120]
+    }
+  }
+]
