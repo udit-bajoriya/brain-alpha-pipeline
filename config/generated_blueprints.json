@@ -1,0 +1,271 @@
+[
+  {
+    "track": "POWER_POOL",
+    "template_family": "pp_asi_ai_news_surprise",
+    "template_expr": "group_neutralize(ts_zscore({f1}, {d1}), {grp})",
+    "hypothesis": "ASI Dec26 AI news & NLP sentiment z-score captures under-reacted regional earnings/news catalysts within 2 operators.",
+    "region": "ASI",
+    "universe": "MINVOL1M",
+    "delay": 1,
+    "neutralization": "SUBINDUSTRY",
+    "decay": 6,
+    "truncation": 0.08,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 20},
+      "d1": [10, 20, 60],
+      "grp": ["subindustry", "industry"]
+    }
+  },
+  {
+    "track": "POWER_POOL",
+    "template_family": "pp_asi_nlp_price_divergence",
+    "template_expr": "rank(ts_mean({f1}, {d1})) - rank(ts_delta(close, {d1}))",
+    "hypothesis": "Spread between sustained ASI NLP/DL signal and trailing price change captures delayed information diffusion with sign-absorption.",
+    "region": "ASI",
+    "universe": "MINVOL1M",
+    "delay": 1,
+    "neutralization": "INDUSTRY",
+    "decay": 6,
+    "truncation": 0.08,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 20},
+      "d1": [10, 20, 60]
+    }
+  },
+  {
+    "track": "POWER_POOL",
+    "template_family": "pp_asi_signal_to_noise_ir",
+    "template_expr": "group_rank(ts_ir({f1}, {d1}), {grp})",
+    "hypothesis": "Rolling signal-to-noise ratio of ASI behavioral/insider/DL factors ranks high-conviction cross-sectional anomalies in 2 ops.",
+    "region": "ASI",
+    "universe": "MINVOL1M",
+    "delay": 1,
+    "neutralization": "SUBINDUSTRY",
+    "decay": 8,
+    "truncation": 0.05,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 20},
+      "d1": [20, 60, 120],
+      "grp": ["subindustry", "sector"]
+    }
+  },
+  {
+    "track": "POWER_POOL",
+    "template_family": "pp_asi_decay_rank_momentum",
+    "template_expr": "group_neutralize(ts_decay_linear(rank({f1}), {d1}), {grp})",
+    "hypothesis": "Linearly decayed cross-sectional rank of ASI thematic signals keeps turnover low (<35%) while preserving alpha.",
+    "region": "ASI",
+    "universe": "MINVOL1M",
+    "delay": 1,
+    "neutralization": "SUBINDUSTRY",
+    "decay": 4,
+    "truncation": 0.08,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 20},
+      "d1": [5, 10, 20],
+      "grp": ["subindustry", "country"]
+    }
+  },
+  {
+    "track": "POWER_POOL",
+    "template_family": "pp_asi_vol_scaled_shock",
+    "template_expr": "rank(ts_av_diff({f1}, {d1}) / (ts_std_dev({f1}, {d2}) + 1e-6))",
+    "hypothesis": "Volatility-normalized innovation from rolling mean isolates regime-independent ASI news & behavioral surprises.",
+    "region": "ASI",
+    "universe": "MINVOL1M",
+    "delay": 1,
+    "neutralization": "SUBINDUSTRY",
+    "decay": 6,
+    "truncation": 0.08,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 15},
+      "d1": [10, 20],
+      "d2": [60, 120]
+    }
+  },
+  {
+    "track": "POWER_POOL",
+    "template_family": "pp_asi_country_relative_rank",
+    "template_expr": "group_rank({f1}, country) - group_rank({f1}, industry)",
+    "hypothesis": "Country-vs-industry relative rank spread separates local macro crowding from pure Asian stock selection.",
+    "region": "ASI",
+    "universe": "MINVOL1M",
+    "delay": 1,
+    "neutralization": "SUBINDUSTRY",
+    "decay": 6,
+    "truncation": 0.05,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 20}
+    }
+  },
+  {
+    "track": "POWER_POOL",
+    "template_family": "pp_asi_corr_volume_coupling",
+    "template_expr": "group_neutralize(ts_corr({f1}, volume, {d1}), {grp})",
+    "hypothesis": "Rolling co-movement between ASI sentiment/DL signals and volume detects informed institutional accumulation.",
+    "region": "ASI",
+    "universe": "MINVOL1M",
+    "delay": 1,
+    "neutralization": "INDUSTRY",
+    "decay": 8,
+    "truncation": 0.05,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 15},
+      "d1": [20, 60],
+      "grp": ["subindustry", "country"]
+    }
+  },
+  {
+    "track": "POWER_POOL",
+    "template_family": "pp_asi_quantile_tails",
+    "template_expr": "group_neutralize(ts_quantile({f1}, {d1}, driver=gaussian), {grp})",
+    "hypothesis": "Gaussian-mapped time-series quantile stabilizes skewed ASI NLP/model distributions without outlier distortion.",
+    "region": "ASI",
+    "universe": "MINVOL1M",
+    "delay": 1,
+    "neutralization": "SUBINDUSTRY",
+    "decay": 6,
+    "truncation": 0.08,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 20},
+      "d1": [20, 60, 120],
+      "grp": ["subindustry", "industry"]
+    }
+  },
+  {
+    "track": "REGULAR",
+    "template_family": "reg_usa_ts_regression_idio_low_to",
+    "template_expr": "group_neutralize(ts_decay_linear(rank(ts_regression({f1}, {f2}, {d1}, rettype=0)), 10), {grp})",
+    "hypothesis": "Decayed idiosyncratic residual of non-price signals against price/cap/vwap preserves Stage 1 high Sharpe while cutting turnover below 45%.",
+    "region": "USA",
+    "universe": "TOP3000",
+    "delay": 1,
+    "neutralization": "SUBINDUSTRY",
+    "decay": 8,
+    "truncation": 0.05,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 20},
+      "f2": {"types": ["MATRIX"], "field_ids": ["vwap", "returns", "close", "cap"], "limit": 4},
+      "d1": [60, 120],
+      "grp": ["subindustry", "industry"]
+    }
+  },
+  {
+    "track": "REGULAR",
+    "template_family": "reg_usa_hump_stabilized_zscore",
+    "template_expr": "hump(group_neutralize(ts_zscore({f1}, {d1}), {grp}), 0.01)",
+    "hypothesis": "Hump-filtered cross-sectional z-score suppresses micro-rebalancing noise and improves investability-constrained Sharpe.",
+    "region": "USA",
+    "universe": "TOP3000",
+    "delay": 1,
+    "neutralization": "SUBINDUSTRY",
+    "decay": 6,
+    "truncation": 0.05,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 20},
+      "d1": [20, 60, 120],
+      "grp": ["subindustry", "sector"]
+    }
+  },
+  {
+    "track": "REGULAR",
+    "template_family": "reg_usa_liquidity_regime_regression",
+    "template_expr": "if_else(ts_mean(adv20, 40) > ts_mean(adv20, 120), rank(ts_regression({f1}, vwap, {d1}, rettype=0)), 0)",
+    "hypothesis": "Combines top-performing USA regression residual with smoothed liquidity expansion gating to raise 2Y stability.",
+    "region": "USA",
+    "universe": "TOP3000",
+    "delay": 1,
+    "neutralization": "SUBINDUSTRY",
+    "decay": 8,
+    "truncation": 0.05,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 20},
+      "d1": [60, 120]
+    }
+  },
+  {
+    "track": "REGULAR",
+    "template_family": "reg_usa_short_long_ema_crossover",
+    "template_expr": "group_rank(ts_mean({f1}, {d1}) - ts_mean({f1}, {d2}), {grp})",
+    "hypothesis": "Slow-minus-fast moving average spread on analyst/sentiment/fundamental updates captures persistent drift.",
+    "region": "USA",
+    "universe": "TOP3000",
+    "delay": 1,
+    "neutralization": "INDUSTRY",
+    "decay": 8,
+    "truncation": 0.05,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 20},
+      "d1": [5, 10],
+      "d2": [40, 120],
+      "grp": ["subindustry", "industry"]
+    }
+  },
+  {
+    "track": "REGULAR",
+    "template_family": "reg_usa_signed_power_kurtosis_trim",
+    "template_expr": "group_neutralize(signed_power(zscore(ts_delta({f1}, {d1})), 0.5), {grp})",
+    "hypothesis": "Sub-linear signed_power(0.5) dampens extreme fat-tail observations to prevent concentrated weight violations.",
+    "region": "USA",
+    "universe": "TOP3000",
+    "delay": 1,
+    "neutralization": "SUBINDUSTRY",
+    "decay": 6,
+    "truncation": 0.05,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 20},
+      "d1": [20, 60],
+      "grp": ["subindustry", "sector"]
+    }
+  },
+  {
+    "track": "REGULAR",
+    "template_family": "reg_usa_skew_adjusted_dispersion",
+    "template_expr": "group_rank(ts_skewness({f1}, {d1}) + ts_rank({f1}, {d1}), {grp})",
+    "hypothesis": "Asymmetry of recent signal innovations combined with level rank identifies sustained fundamental inflections.",
+    "region": "USA",
+    "universe": "TOP3000",
+    "delay": 1,
+    "neutralization": "SUBINDUSTRY",
+    "decay": 8,
+    "truncation": 0.05,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 15},
+      "d1": [60, 120],
+      "grp": ["subindustry", "industry"]
+    }
+  },
+  {
+    "track": "REGULAR",
+    "template_family": "reg_usa_beta_neutral_return_ratio",
+    "template_expr": "rank(ts_regression(returns, {f1}, {d1}, rettype=2))",
+    "hypothesis": "Rolling slope of stock returns against fundamental/analyst/sentiment factor isolates sensitivity to thematic regimes.",
+    "region": "USA",
+    "universe": "TOP3000",
+    "delay": 1,
+    "neutralization": "SUBINDUSTRY",
+    "decay": 8,
+    "truncation": 0.05,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 20},
+      "d1": [60, 120]
+    }
+  },
+  {
+    "track": "REGULAR",
+    "template_family": "reg_usa_winsorized_ir_spread",
+    "template_expr": "winsorize(group_neutralize(ts_ir({f1}, {d1}) - ts_ir(returns, {d1}), {grp}), 3)",
+    "hypothesis": "Winsorized information-ratio spread between non-price signals and market returns boosts fitness and drawdown stability.",
+    "region": "USA",
+    "universe": "TOP3000",
+    "delay": 1,
+    "neutralization": "INDUSTRY",
+    "decay": 6,
+    "truncation": 0.05,
+    "slots": {
+      "f1": {"types": ["MATRIX", "VECTOR"], "limit": 20},
+      "d1": [60, 120],
+      "grp": ["subindustry", "sector"]
+    }
+  }
+]
