@@ -64,9 +64,10 @@ _JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
 
 _SYSTEM_PROMPT = (
     "You are an expert quantitative researcher for WorldQuant BRAIN FastExpr. "
-    "Return ONLY valid JSON matching the schema: "
-    '{"blueprints":[...],"decorrelation_rewrites":[...],"vault_rationales":[...]}. '
+    "Return ONLY valid JSON matching this exact shape:\n"
+    '{"blueprints":[{"track":"REGULAR","template_family":"reg_example","template_expr":"group_neutralize(ts_zscore({f1},{d1}),{grp})","hypothesis":"Cross-sectional z-score momentum normalized by subindustry captures persistent alpha.","region":"USA","universe":"TOP3000","delay":1,"dataset_ids":["pv1"],"theme_id":null,"slots":{"f1":{"types":["MATRIX","VECTOR"],"limit":15},"d1":[10,20,60],"grp":["subindustry","industry"]}}],"decorrelation_rewrites":[{"sim_id":"<uuid>","rewritten_expr":"..."}],"vault_rationales":[{"sim_id":"<uuid>","rationale_text":">=100 char rationale"}]}\n'
     "Rules: single-expression ASTs only (no semicolons/assignments); "
+    "use only placeholders {f1}, {f2}, {d1}, {d2}, {grp} matching keys in slots; "
     "Power Pool templates <= 6 operators (or 7 with A-B sign absorption) and <= 3 non-grouping fields; "
     "never use trade_when(cond, alpha, -1) or trade_when(cond, alpha, 0); "
     "all vault_rationales must be >= 100 characters explaining the economic mechanism."
@@ -141,11 +142,18 @@ class HydrogenBatchClient:
             }
             for t in active_themes[:5]
         ]
+        has_cloud = bool(
+            os.getenv("GEMINI_API_KEY", "").strip() or os.getenv("HYDROGEN_API_KEY", "").strip()
+        )
         payload = {
-            "target_blueprint_count": "15-20 (mix REGULAR and POWER_POOL if active_themes non-empty)",
+            "target_blueprint_count": (
+                "15-20 (mix REGULAR and POWER_POOL if active_themes non-empty)"
+                if has_cloud
+                else "4 concise high-signal REGULAR blueprints (or POWER_POOL if active_themes non-empty)"
+            ),
             "top_datasets": top_datasets[:12],
             "active_themes": compact_themes,
-            "near_misses_to_decorrelate": compact_nm,
+            "near_misses_to_decorrelate": compact_nm[:3] if not has_cloud else compact_nm,
             "vault_items_needing_100char_rationales": compact_vault,
         }
         return json.dumps(payload, separators=(",", ":"))
@@ -202,21 +210,25 @@ class HydrogenBatchClient:
                 return text, tokens, f"gemini:{model_id}"
 
         # Local Ollama zero-API-token fallback
-        client = self.ollama or OllamaClient(
+        client = OllamaClient(
             base_url=self.settings.llm.ollama_url,
             model=self.settings.llm.model_alias,
             num_ctx=self.settings.llm.num_ctx,
             think=self.settings.llm.think,
+            timeout_sec=240.0,
         )
-        close_after = self.ollama is None
         try:
-            res = await client.chat(f"{_SYSTEM_PROMPT}\n\nINPUT:\n{user_prompt}", temperature=0.3)
+            res = await client.chat(
+                f"{_SYSTEM_PROMPT}\n\nINPUT:\n{user_prompt}",
+                temperature=0.3,
+                response_format="json",
+                num_predict=1100,
+            )
             text = (res.get("message") or {}).get("content", "{}")
             tokens = int(res.get("prompt_eval_count", 0)) + int(res.get("eval_count", 0))
             return text, tokens, f"ollama:{client.model}"
         finally:
-            if close_after:
-                await client.close()
+            await client.close()
 
     @staticmethod
     def parse_batch_json(raw_text: str) -> HydrogenBatchResponse:

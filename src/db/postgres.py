@@ -1013,6 +1013,178 @@ class Database:
                 json.dumps(value),
             )
 
+    # ------------------------------------------------------------------
+    # Phase 3 LinUCB Bandit Persistence & Episode Queries
+    # ------------------------------------------------------------------
+
+    async def get_latest_bandit_state(self, track: str) -> dict[str, Any] | None:
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT track, feature_schema_hash, feature_names, a_matrix, b_vector,
+                       gamma, episode_count, updated_at
+                FROM bandit_state
+                WHERE track = $1
+                ORDER BY updated_at DESC
+                LIMIT 1
+                """,
+                track,
+            )
+        if not row:
+            return None
+        d = dict(row)
+        for col in ("feature_names", "a_matrix", "b_vector"):
+            if isinstance(d.get(col), str):
+                d[col] = json.loads(d[col])
+        return d
+
+    async def save_bandit_state(
+        self,
+        *,
+        track: str,
+        feature_schema_hash: str,
+        feature_names: list[str],
+        a_matrix: list[list[float]],
+        b_vector: list[float],
+        gamma: float,
+        episode_count: int,
+    ) -> None:
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                """
+                INSERT INTO bandit_state (
+                    track, feature_schema_hash, feature_names, a_matrix, b_vector,
+                    gamma, episode_count, updated_at
+                )
+                VALUES ($1, $2, $3::jsonb, $4::jsonb, $5::jsonb, $6, $7, NOW())
+                ON CONFLICT (track, feature_schema_hash) DO UPDATE SET
+                    feature_names = EXCLUDED.feature_names,
+                    a_matrix = EXCLUDED.a_matrix,
+                    b_vector = EXCLUDED.b_vector,
+                    gamma = EXCLUDED.gamma,
+                    episode_count = EXCLUDED.episode_count,
+                    updated_at = NOW()
+                """,
+                track,
+                feature_schema_hash,
+                json.dumps(feature_names),
+                json.dumps(a_matrix),
+                json.dumps(b_vector),
+                float(gamma),
+                int(episode_count),
+            )
+
+    async def get_blueprints_ready_for_bandit_update(self, limit: int = 20) -> list[dict[str, Any]]:
+        async with self.pool.acquire() as conn:
+            recs = await conn.fetch(
+                """
+                SELECT b.*
+                FROM blueprints b
+                WHERE b.bandit_updated_at IS NULL
+                  AND EXISTS (
+                      SELECT 1 FROM simulations s
+                      WHERE s.blueprint_id = b.blueprint_id AND s.status = 'COMPLETED'
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM simulations s
+                      WHERE s.blueprint_id = b.blueprint_id
+                        AND (
+                            s.status IN ('QUEUED', 'IN_FLIGHT', 'POLLING', 'REPAIRING', 'AUTH_PAUSED')
+                            OR (s.status = 'COMPLETED' AND NOT s.funnel_processed)
+                        )
+                  )
+                ORDER BY b.created_at ASC
+                LIMIT $1
+                """,
+                limit,
+            )
+        out = []
+        for r in recs:
+            d = dict(r)
+            if isinstance(d.get("dataset_ids"), str):
+                d["dataset_ids"] = json.loads(d["dataset_ids"])
+            out.append(d)
+        return out
+
+    async def get_blueprint_episode_simulations(self, blueprint_id: UUID) -> list[dict[str, Any]]:
+        async with self.pool.acquire() as conn:
+            recs = await conn.fetch(
+                """
+                SELECT s.*, v.max_local_sc, v.ac_marginal_combo_ir
+                FROM simulations s
+                LEFT JOIN staging_vault v ON v.sim_id = s.sim_id
+                WHERE s.blueprint_id = $1 AND s.status = 'COMPLETED'
+                ORDER BY s.sharpe DESC NULLS LAST
+                """,
+                blueprint_id,
+            )
+        return [self._decode_sim_row(r) for r in recs]
+
+    async def mark_blueprint_bandit_updated(
+        self, blueprint_id: UUID, trial_count_n: int
+    ) -> None:
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE blueprints
+                SET bandit_updated_at = NOW(),
+                    trial_count_n = GREATEST(trial_count_n, $2)
+                WHERE blueprint_id = $1
+                """,
+                blueprint_id,
+                int(trial_count_n),
+            )
+
+    async def get_dataset_crowding_priors(
+        self, region: str, dataset_ids: list[str]
+    ) -> dict[str, dict[str, float | None]]:
+        if not dataset_ids:
+            return {}
+        async with self.pool.acquire() as conn:
+            recs = await conn.fetch(
+                """
+                SELECT dataset_id, user_count, dataset_pc_pass_rate
+                FROM datasets
+                WHERE region = $1 AND dataset_id = ANY($2::text[])
+                """,
+                region,
+                dataset_ids,
+            )
+        return {
+            r["dataset_id"]: {
+                "user_count": float(r["user_count"] or 0.0),
+                "dataset_pc_pass_rate": (
+                    float(r["dataset_pc_pass_rate"])
+                    if r["dataset_pc_pass_rate"] is not None
+                    else None
+                ),
+            }
+            for r in recs
+        }
+
+    async def count_submitted_in_datasets(
+        self, region: str, dataset_ids: list[str]
+    ) -> int:
+        if not dataset_ids:
+            return 0
+        async with self.pool.acquire() as conn:
+            cnt = await conn.fetchval(
+                """
+                SELECT COUNT(DISTINCT sa.brain_alpha_id)::int
+                FROM submitted_alphas sa
+                WHERE sa.region = $1
+                  AND EXISTS (
+                      SELECT 1 FROM simulations s
+                      JOIN blueprints b ON b.blueprint_id = s.blueprint_id
+                      WHERE s.brain_alpha_id = sa.brain_alpha_id
+                        AND b.dataset_ids ?| $2::text[]
+                  )
+                """,
+                region,
+                dataset_ids,
+            )
+        return int(cnt or 0)
+
     @staticmethod
     def _decode_sim_row(rec: asyncpg.Record) -> dict[str, Any]:
         d = dict(rec)

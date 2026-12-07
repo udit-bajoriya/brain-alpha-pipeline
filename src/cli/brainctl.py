@@ -16,7 +16,9 @@ from src.db.postgres import Database
 from src.gateway.brain_client import BrainAuthManager
 from src.gateway.multi_sim import MultiSimSubmitter
 from src.gateway.worker import SimulationWorker
+from src.learning.bandit import BanditEngine
 from src.learning.error_memory import ErrorMemoryStore
+from src.learning.telemetry import TelemetryLogger
 from src.llm.benchmark import run_bakeoff
 from src.llm.hydrogen_batch import HydrogenBatchClient
 from src.llm.ollama_client import OllamaClient
@@ -424,6 +426,45 @@ def mine_cycle() -> None:
             await db.close()
 
     asyncio.run(_run())
+
+
+@app.command("bandit-status")
+def bandit_status() -> None:
+    """Display Discounted Factorized LinUCB state & top learned feature weights."""
+    async def _run() -> None:
+        settings = get_settings()
+        db = await _open_db()
+        pnl_store = PnLStore(settings.pnl_dir)
+        bandit = BanditEngine(settings, db, pnl_store)
+        try:
+            import numpy as np
+
+            for track in ("REGULAR", "POWER_POOL"):
+                model = await bandit.load_model(track)
+                theta = np.linalg.solve(model.a_matrix, model.b_vector)
+                top = sorted(
+                    zip(model.feature_names, theta.tolist()),
+                    key=lambda kv: abs(kv[1]),
+                    reverse=True,
+                )[:10]
+                console.print(
+                    f"[bold]{track}[/bold]: episodes={model.episode_count}, "
+                    f"features={len(model.feature_names)}, gamma={model.gamma}"
+                )
+                for fname, w in top:
+                    console.print(f"  {fname}: {w:+.4f}")
+        finally:
+            await db.close()
+
+    asyncio.run(_run())
+
+
+@app.command("telemetry-stats")
+def telemetry_stats() -> None:
+    """Display verified LoRA telemetry event counts and Month 2+ readiness."""
+    settings = get_settings()
+    logger = TelemetryLogger(settings.telemetry_dir)
+    console.print(logger.get_stats())
 
 
 @app.command("run-worker")

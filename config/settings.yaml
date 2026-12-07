@@ -79,7 +79,7 @@ funnel:
   stage2:
     annualization_factor: 252
     dsr_unit: "daily"
-    min_dsr_prob: 0.95
+    min_dsr_prob: 0.70
     ledger_trial_floor: 100
   stage3:
     relative_plateau_retention: 0.78

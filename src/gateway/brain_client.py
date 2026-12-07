@@ -347,14 +347,14 @@ class BrainAuthManager:
         max_retries = self.settings.brain_api.correlation_max_retries
 
         while retries <= max_retries:
-            if resp.status_code == 202:
+            if resp.status_code == 202 or (resp.status_code == 200 and not resp.content):
                 loc = resp.headers.get("Location")
                 wait_sec = float(
                     resp.headers.get(
                         "Retry-After", self.settings.brain_api.correlation_poll_interval_sec
                     )
                 )
-                await asyncio.sleep(max(0.1, wait_sec))
+                await asyncio.sleep(max(0.2, wait_sec))
                 target = urljoin(str(resp.url), loc) if loc else url_or_path
                 resp = await self.request("GET", target)
                 retries += 1

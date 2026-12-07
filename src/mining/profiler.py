@@ -13,6 +13,7 @@ from src.config import PipelineSettings
 from src.db.pnl_store import PnLStore, pnl_records_to_daily_returns
 from src.db.postgres import Database
 from src.gateway.brain_client import BrainAuthManager
+from src.learning.bandit import BanditEngine
 
 
 def _normalize_field_type(raw_type: Any) -> str:
@@ -248,6 +249,14 @@ class BrainProfiler:
     ) -> dict[str, int]:
         path = blueprints_path or (self.settings.project_root / "config" / "starter_blueprints.json")
         templates = json.loads(path.read_text(encoding="utf-8"))
+        bandit = BanditEngine(self.settings, self.db, self.pnl_store)
+        reg_ranked = await bandit.rank_blueprints(
+            [t for t in templates if t["track"] == "REGULAR"], track="REGULAR"
+        )
+        pp_ranked = await bandit.rank_blueprints(
+            [t for t in templates if t["track"] == "POWER_POOL"], track="POWER_POOL"
+        )
+        templates = reg_ranked + pp_ranked
 
         pp_state = await self.db.get_gateway_state("power_pool_track") or {}
         pp_paused = bool(pp_state.get("paused", False))

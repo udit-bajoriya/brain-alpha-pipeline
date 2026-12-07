@@ -519,13 +519,13 @@ class FunnelEngine:
         # Both Stage 1 positive-Sharpe survivors and Stage 2 GA completions can qualify for Stage 3 sweeps
         s2_rows = await self.db.get_unprocessed_completed_simulations(stage=2, limit=50)
         s1_promotable = await self.db.get_stage_survivors(
-            [1], track="REGULAR", min_sharpe=0.75, max_turnover=0.80, limit=10
+            [1], track="REGULAR", min_sharpe=0.75, max_turnover=0.85, limit=10
         )
         pp_paused = bool((await self.db.get_gateway_state("power_pool_track") or {}).get("paused", False))
         if not pp_paused:
             s1_promotable.extend(
                 await self.db.get_stage_survivors(
-                    [1], track="POWER_POOL", min_sharpe=0.75, max_turnover=0.80, limit=10
+                    [1], track="POWER_POOL", min_sharpe=0.75, max_turnover=0.85, limit=10
                 )
             )
 
@@ -545,8 +545,8 @@ class FunnelEngine:
             track = sim["track"]
             region = str(sim["settings_json"]["region"])
             trial_sharpes = await self.db.get_trial_sharpes(track, limit=500)
-            daily_trials = [s / math.sqrt(ann) for s in trial_sharpes]
-            sr_var = float(np.var(daily_trials, ddof=1)) if len(daily_trials) > 1 else 0.002
+            daily_trials = [abs(s) / math.sqrt(ann) for s in trial_sharpes]
+            sr_var = float(np.var(daily_trials, ddof=1)) if len(daily_trials) > 1 else 0.001
             n_eff = await self.db.count_distinct_trials(track, sim.get("blueprint_id"))
 
             cand_df = self.pnl_store.load_region(region, candidate=True)

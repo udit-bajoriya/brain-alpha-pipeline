@@ -205,3 +205,7 @@ ALTER TABLE simulations ADD COLUMN IF NOT EXISTS decorrelation_parent_id UUID RE
 
 CREATE INDEX IF NOT EXISTS idx_simulations_funnel
     ON simulations (status, stage, funnel_processed, created_at);
+
+-- Phase 3 idempotent schema upgrades for episode-level bandit tracking
+ALTER TABLE blueprints ADD COLUMN IF NOT EXISTS bandit_updated_at TIMESTAMPTZ;
+ALTER TABLE bandit_state ADD COLUMN IF NOT EXISTS episode_count INTEGER NOT NULL DEFAULT 0;

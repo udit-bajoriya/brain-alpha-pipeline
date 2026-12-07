@@ -61,17 +61,24 @@ class OllamaClient:
         *,
         model: str | None = None,
         temperature: float = 0.2,
+        response_format: str | dict[str, Any] | None = None,
+        num_predict: int | None = None,
     ) -> dict[str, Any]:
-        payload = {
+        options: dict[str, Any] = {
+            "num_ctx": self.num_ctx,
+            "temperature": temperature,
+        }
+        if num_predict is not None:
+            options["num_predict"] = int(num_predict)
+        payload: dict[str, Any] = {
             "model": model or self.model,
             "messages": [{"role": "user", "content": prompt}],
             "think": self.think,
             "stream": False,
-            "options": {
-                "num_ctx": self.num_ctx,
-                "temperature": temperature,
-            },
+            "options": options,
         }
+        if response_format is not None:
+            payload["format"] = response_format
         resp = await self.client.post("/api/chat", json=payload)
         resp.raise_for_status()
         return resp.json()

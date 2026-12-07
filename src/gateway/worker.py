@@ -12,7 +12,9 @@ from src.db.pnl_store import PnLStore, pnl_records_to_daily_returns
 from src.db.postgres import Database
 from src.gateway.brain_client import BrainAuthManager, PersonaAuthPausedError
 from src.gateway.multi_sim import MultiSimSubmitter
+from src.learning.bandit import BanditEngine
 from src.learning.error_memory import ErrorMemoryStore
+from src.learning.telemetry import TelemetryLogger
 from src.llm.ollama_client import OllamaClient
 from src.mining.decorrelator import Decorrelator
 from src.mining.funnel import FunnelEngine
@@ -64,6 +66,8 @@ class SimulationWorker:
         max_repair_attempts: int = 2,
         funnel: FunnelEngine | None = None,
         portfolio_gate: PortfolioGate | None = None,
+        bandit: BanditEngine | None = None,
+        telemetry: TelemetryLogger | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
@@ -79,6 +83,8 @@ class SimulationWorker:
         self.portfolio_gate = portfolio_gate or PortfolioGate(
             settings, db, pnl_store, auth=auth, decorrelator=decorrelator
         )
+        self.bandit = bandit or BanditEngine(settings, db, pnl_store)
+        self.telemetry = telemetry or TelemetryLogger(settings.telemetry_dir)
 
     async def allowed_tracks(self) -> list[str]:
         tracks = []
@@ -141,7 +147,18 @@ class SimulationWorker:
             gate_res = await self.portfolio_gate.evaluate_and_promote(vault_candidates)
             stats["vault_promoted"] = gate_res["promoted"]
             stats["decorrelated"] = gate_res["decorrelated"]
+            for sim in vault_candidates:
+                if sim.get("brain_alpha_id"):
+                    self.telemetry.record_vault_promotion(
+                        sim_id=str(sim["sim_id"]),
+                        brain_alpha_id=sim.get("brain_alpha_id"),
+                        track=sim["track"],
+                        dual_class_flag=sim["track"],
+                        sharpe=sim.get("sharpe"),
+                        max_local_sc=None,
+                    )
 
+        stats["bandit_updates"] = await self.bandit.update_completed_episodes(limit=20)
         return stats
 
     async def _poll_outstanding(self, stats: dict[str, int]) -> None:
@@ -247,6 +264,13 @@ class SimulationWorker:
             sign_bit=canon.sign_bit,
             op_count_post_wrap=report.op_count_post_wrap,
             unique_field_count_post_wrap=report.unique_field_count_post_wrap,
+        )
+        self.telemetry.record_syntax_repair(
+            sim_id=str(sim_id),
+            broken_expr=sim["raw_expr"],
+            error_msg=error_message,
+            repaired_expr=repaired_expr,
+            model=self.ollama.model if self.ollama else "error_memory",
         )
         stats["repaired"] += 1
 
