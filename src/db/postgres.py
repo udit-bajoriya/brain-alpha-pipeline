@@ -378,7 +378,7 @@ class Database:
                 FROM simulations
                 WHERE status = 'QUEUED'
                   AND track = ANY($2::text[])
-                ORDER BY stage DESC, created_at ASC
+                ORDER BY CASE WHEN track = 'POWER_POOL' THEN 0 ELSE 1 END, stage DESC, created_at ASC
                 LIMIT $1
                 FOR UPDATE SKIP LOCKED
             )
