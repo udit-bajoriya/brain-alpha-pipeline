@@ -289,7 +289,7 @@ class SimulationWorker:
 
         canon = canonicalize(repaired_expr)
         await self.error_memory.record_rewrite(sim["raw_expr"], error_message, repaired_expr)
-        await self.db.requeue_repaired_simulation(
+        requeued = await self.db.requeue_repaired_simulation(
             sim_id=sim_id,
             new_expr=repaired_expr,
             canonical_abs_hash=canon.canonical_abs_hash,
@@ -297,17 +297,24 @@ class SimulationWorker:
             op_count_post_wrap=report.op_count_post_wrap,
             unique_field_count_post_wrap=report.unique_field_count_post_wrap,
         )
-        self.telemetry.record_syntax_repair(
-            sim_id=str(sim_id),
-            broken_expr=sim["raw_expr"],
-            error_msg=error_message,
-            repaired_expr=repaired_expr,
-            model=self.ollama.model if self.ollama else "error_memory",
-        )
-        stats["repaired"] += 1
+        if requeued:
+            self.telemetry.record_syntax_repair(
+                sim_id=str(sim_id),
+                broken_expr=sim["raw_expr"],
+                error_msg=error_message,
+                repaired_expr=repaired_expr,
+                model=self.ollama.model if self.ollama else "error_memory",
+            )
+            stats["repaired"] += 1
 
     async def run_soak_loop(self, *, stop_event: asyncio.Event | None = None) -> None:
         while stop_event is None or not stop_event.is_set():
-            res = await self.run_once()
-            print(f"[worker] {res}", flush=True)
+            try:
+                res = await self.run_once()
+                print(f"[worker] {res}", flush=True)
+            except (asyncio.CancelledError, PersonaAuthPausedError):
+                raise
+            except Exception as exc:
+                print(f"[worker] transient error: {exc!r}", flush=True)
+                await asyncio.sleep(5.0)
             await asyncio.sleep(2.0)

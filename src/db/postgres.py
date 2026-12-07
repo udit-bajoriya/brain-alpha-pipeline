@@ -378,7 +378,7 @@ class Database:
                 FROM simulations
                 WHERE status = 'QUEUED'
                   AND track = ANY($2::text[])
-                ORDER BY stage ASC, created_at ASC
+                ORDER BY stage DESC, created_at ASC
                 LIMIT $1
                 FOR UPDATE SKIP LOCKED
             )
@@ -494,29 +494,43 @@ class Database:
         sign_bit: int,
         op_count_post_wrap: int,
         unique_field_count_post_wrap: int,
-    ) -> None:
+    ) -> bool:
         async with self.pool.acquire() as conn:
-            await conn.execute(
-                """
-                UPDATE simulations
-                SET raw_expr = $2,
-                    canonical_abs_hash = $3,
-                    sign_bit = $4,
-                    op_count_post_wrap = $5,
-                    unique_field_count_post_wrap = $6,
-                    status = 'QUEUED',
-                    progress_url = NULL,
-                    brain_sim_id = NULL,
-                    updated_at = NOW()
-                WHERE sim_id = $1
-                """,
-                sim_id,
-                new_expr,
-                canonical_abs_hash,
-                sign_bit,
-                op_count_post_wrap,
-                unique_field_count_post_wrap,
-            )
+            try:
+                await conn.execute(
+                    """
+                    UPDATE simulations
+                    SET raw_expr = $2,
+                        canonical_abs_hash = $3,
+                        sign_bit = $4,
+                        op_count_post_wrap = $5,
+                        unique_field_count_post_wrap = $6,
+                        status = 'QUEUED',
+                        progress_url = NULL,
+                        brain_sim_id = NULL,
+                        updated_at = NOW()
+                    WHERE sim_id = $1
+                    """,
+                    sim_id,
+                    new_expr,
+                    canonical_abs_hash,
+                    sign_bit,
+                    op_count_post_wrap,
+                    unique_field_count_post_wrap,
+                )
+                return True
+            except asyncpg.UniqueViolationError:
+                await conn.execute(
+                    """
+                    UPDATE simulations
+                    SET status = 'DEAD_LETTER',
+                        last_error = 'Duplicate expression after syntax repair',
+                        updated_at = NOW()
+                    WHERE sim_id = $1
+                    """,
+                    sim_id,
+                )
+                return False
 
     async def pause_active_simulations_for_auth(self) -> int:
         async with self.pool.acquire() as conn:
