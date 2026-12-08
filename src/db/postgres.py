@@ -402,9 +402,10 @@ class Database:
                 blueprint_id, parent_sim_id, track, stage, theme_id,
                 raw_expr, canonical_abs_hash, sign_bit, settings_hash, settings_json,
                 op_count_post_wrap, unique_field_count_post_wrap,
-                ga_generation, is_sign_flip_child, decorrelation_parent_id, status
+                ga_generation, is_sign_flip_child, decorrelation_parent_id,
+                rescue_depth, rescue_reason, status
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14, $15, 'QUEUED')
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14, $15, $16, $17, 'QUEUED')
             ON CONFLICT (canonical_abs_hash, sign_bit, settings_hash)
             WHERE status NOT IN ('FAILED_SYNTAX', 'DEAD_LETTER')
             DO NOTHING
@@ -428,6 +429,8 @@ class Database:
                 int(sim.get("ga_generation", 0)),
                 bool(sim.get("is_sign_flip_child", False)),
                 sim.get("decorrelation_parent_id"),
+                int(sim.get("rescue_depth", 0)),
+                sim.get("rescue_reason"),
             )
         return row["sim_id"] if row else None
 
@@ -1276,7 +1279,9 @@ class Database:
                 SELECT s.*, v.max_local_sc, v.ac_marginal_combo_ir
                 FROM simulations s
                 LEFT JOIN staging_vault v ON v.sim_id = s.sim_id
-                WHERE s.blueprint_id = $1 AND s.status = 'COMPLETED'
+                WHERE s.blueprint_id = $1
+                  AND s.status = 'COMPLETED'
+                  AND COALESCE(s.rescue_depth, 0) = 0
                 ORDER BY s.sharpe DESC NULLS LAST
                 """,
                 blueprint_id,
@@ -1614,6 +1619,36 @@ class Database:
             "vaulted_exprs": [str(r["raw_expr"]) for r in vault_recs],
             "exhausted_exprs": [str(r["raw_expr"]) for r in exhausted_recs],
         }
+
+    async def count_rescue_children(self, parent_sim_id: UUID) -> int:
+        async with self.pool.acquire() as conn:
+            cnt = await conn.fetchval(
+                """
+                SELECT COUNT(*)::int FROM simulations
+                WHERE parent_sim_id = $1 AND rescue_reason IS NOT NULL
+                """,
+                parent_sim_id,
+            )
+        return int(cnt or 0)
+
+    async def get_rescue_conversion_stats(self) -> list[dict[str, Any]]:
+        """Summarize Japan/IC rescue attempts, completions & Staging Vault conversions."""
+        async with self.pool.acquire() as conn:
+            recs = await conn.fetch(
+                """
+                SELECT s.rescue_reason,
+                       s.status,
+                       COUNT(*)::int AS cnt,
+                       ROUND(AVG(s.sharpe)::numeric, 3) AS avg_sharpe,
+                       COUNT(v.vault_id)::int AS vaulted_cnt
+                FROM simulations s
+                LEFT JOIN staging_vault v ON v.sim_id = s.sim_id
+                WHERE s.rescue_reason IS NOT NULL
+                GROUP BY s.rescue_reason, s.status
+                ORDER BY s.rescue_reason, s.status
+                """
+            )
+        return [dict(r) for r in recs]
 
     @staticmethod
     def _decode_sim_row(rec: asyncpg.Record) -> dict[str, Any]:

@@ -110,6 +110,14 @@ funnel:
     max_critiques_per_cycle: 2
     max_repairs_per_alpha: 2
     max_queued_stage2: 150
+  stage3_rescue:
+    enabled: true
+    min_sharpe_regular: 1.15
+    min_sharpe_power_pool: 0.95
+    max_rescue_sims: 6
+    max_rescue_depth: 1
+    ic_truncations: [0.01, 0.02, 0.03]
+    ic_decays: [6, 10, 15]
   paper_miner:
     enabled: true
     cooldown_minutes: 30

@@ -34,6 +34,7 @@ from src.db.pnl_store import PnLStore, masked_pearson_corr
 from src.db.postgres import Database
 from src.learning.stage3_critic import Stage3Critic
 from src.llm.ollama_client import OllamaClient
+from src.mining.rescue import Stage3RescueRouter, classify_near_miss
 
 
 _NORM = NormalDist()
@@ -330,6 +331,7 @@ class FunnelCycleReport:
     stage3_sweeps_enqueued: int
     stage3_promoted_to_vault: int
     stage3_critic_repairs_enqueued: int = 0
+    stage3_rescues_enqueued: int = 0
 
 
 class FunnelEngine:
@@ -344,6 +346,7 @@ class FunnelEngine:
         ollama: OllamaClient | None = None,
         rng_seed: int = 42,
         critic: Stage3Critic | None = None,
+        rescue_router: Stage3RescueRouter | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
@@ -354,7 +357,9 @@ class FunnelEngine:
         self.critic = critic or (
             Stage3Critic(settings, db, validator, ollama) if ollama is not None else None
         )
+        self.rescue_router = rescue_router or Stage3RescueRouter(settings, db, validator)
         self._last_critic_repairs = 0
+        self._last_rescue_enqueued = 0
 
     async def run_funnel_cycle(self) -> tuple[FunnelCycleReport, list[dict[str, Any]]]:
         """Process completed sims across Stages 1..3 and return Stage 3 Vault candidates."""
@@ -369,6 +374,7 @@ class FunnelEngine:
                 stage3_sweeps_enqueued=sweeps,
                 stage3_promoted_to_vault=len(vault_ready),
                 stage3_critic_repairs_enqueued=self._last_critic_repairs,
+                stage3_rescues_enqueued=self._last_rescue_enqueued,
             ),
             vault_ready,
         )
@@ -772,8 +778,14 @@ class FunnelEngine:
             await self.db.mark_funnel_processed(sim["sim_id"], yearly_stats_json=yearly_stats)
             promoted_to_gate.append(sim)
 
+        self._last_rescue_enqueued = await self.rescue_router.rescue_near_misses(near_misses)
+        critic_targets = [
+            s
+            for s in near_misses
+            if classify_near_miss(s).rescue_reason is None
+        ]
         self._last_critic_repairs = (
-            await self.critic.critique_and_enqueue(near_misses)
+            await self.critic.critique_and_enqueue(critic_targets)
             if self.critic is not None
             else 0
         )

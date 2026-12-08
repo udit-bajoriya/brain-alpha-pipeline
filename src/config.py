@@ -118,6 +118,7 @@ class PipelineSettings(BaseModel):
     regular: RegularTrackConfig = Field(default_factory=RegularTrackConfig)
     power_pool: PowerPoolConfig = Field(default_factory=PowerPoolConfig)
     simulation_defaults: dict[str, Any] = Field(default_factory=dict)
+    regions: dict[str, Any] = Field(default_factory=dict)
     funnel: dict[str, Any] = Field(default_factory=dict)
     theme_sync: ThemeSyncConfig = Field(default_factory=ThemeSyncConfig)
     llm: LlmConfig = Field(default_factory=LlmConfig)
@@ -159,6 +160,12 @@ def get_settings(config_path: str | Path | None = None) -> PipelineSettings:
     )
 
     tracks_cfg = raw.get("tracks", {})
+    regions_path = path.parent / "regions.yaml"
+    regions_cfg = (
+        yaml.safe_load(regions_path.read_text(encoding="utf-8")) or {}
+        if regions_path.exists()
+        else {}
+    )
 
     return PipelineSettings(
         project_root=PROJECT_ROOT,
@@ -174,6 +181,7 @@ def get_settings(config_path: str | Path | None = None) -> PipelineSettings:
         regular=RegularTrackConfig(**tracks_cfg.get("regular", {})),
         power_pool=PowerPoolConfig(**tracks_cfg.get("power_pool", {})),
         simulation_defaults=raw.get("simulation_defaults", {}),
+        regions=regions_cfg,
         funnel=raw.get("funnel", {}),
         theme_sync=ThemeSyncConfig(**raw.get("theme_sync", {})),
         llm=LlmConfig(**raw.get("llm", {})),

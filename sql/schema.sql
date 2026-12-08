@@ -258,3 +258,10 @@ ALTER TABLE staging_vault DROP CONSTRAINT IF EXISTS staging_vault_status_check;
 ALTER TABLE staging_vault
     ADD CONSTRAINT staging_vault_status_check
     CHECK (status IN ('CANDIDATE', 'THEME_HOLD', 'SUBMITTED', 'ARCHIVED'));
+
+-- Stage 3 near-miss rescue lineage & telemetry
+ALTER TABLE simulations ADD COLUMN IF NOT EXISTS rescue_depth INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE simulations ADD COLUMN IF NOT EXISTS rescue_reason TEXT;
+CREATE INDEX IF NOT EXISTS idx_simulations_rescue
+    ON simulations (rescue_reason, status)
+    WHERE rescue_reason IS NOT NULL;

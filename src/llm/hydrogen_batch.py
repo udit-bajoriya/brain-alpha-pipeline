@@ -282,7 +282,11 @@ class HydrogenBatchClient:
                 rationales_updated=0,
             )
 
-        expander = BlueprintExpander(self.validator, self.settings.simulation_defaults)
+        expander = BlueprintExpander(
+            self.validator,
+            self.settings.simulation_defaults,
+            region_defaults=self.settings.regions,
+        )
         pp_paused = bool((await self.db.get_gateway_state("power_pool_track") or {}).get("paused", False))
         s1_cfg = self.settings.funnel.get("stage1", {})
         per_bp_limit = (

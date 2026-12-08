@@ -8,7 +8,39 @@ from typing import Any, Mapping, Sequence
 from uuid import UUID
 
 from src.ast_engine.canonicalizer import canonicalize, compute_settings_hash
+from src.ast_engine.parser import (
+    ASTNode,
+    BinaryOpNode,
+    CallNode,
+    IdentifierNode,
+    UnaryOpNode,
+    parse_expr,
+    to_expr,
+)
 from src.ast_engine.validator import FastExprValidator
+
+
+def prefer_country_wrappers(expr: str) -> str:
+    """Replace single-arg rank(X)/zscore(X) with group_rank(X, country)/group_zscore(X, country)."""
+    try:
+        ast = parse_expr(expr)
+    except Exception:
+        return expr
+
+    def _walk(node: ASTNode) -> ASTNode:
+        if isinstance(node, UnaryOpNode):
+            return UnaryOpNode(node.op, _walk(node.operand))
+        if isinstance(node, BinaryOpNode):
+            return BinaryOpNode(node.op, _walk(node.left), _walk(node.right))
+        if isinstance(node, CallNode):
+            args = tuple(_walk(a) for a in node.args)
+            if node.name in ("rank", "zscore") and len(args) == 1 and not node.kwargs:
+                g_name = "group_rank" if node.name == "rank" else "group_zscore"
+                return CallNode(g_name, (args[0], IdentifierNode("country")), ())
+            return CallNode(node.name, args, node.kwargs)
+        return node
+
+    return to_expr(_walk(ast))
 
 
 @dataclass(frozen=True)
@@ -37,12 +69,16 @@ class BlueprintExpander:
         sparse_coverage_threshold: float = 0.85,
         backfill_days: int = 60,
         vector_wrapper: str = "vec_avg",
+        region_defaults: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> None:
         self.validator = validator
         self.simulation_defaults = dict(simulation_defaults)
         self.sparse_coverage_threshold = sparse_coverage_threshold
         self.backfill_days = backfill_days
         self.vector_wrapper = vector_wrapper
+        self.region_defaults = {
+            str(k).upper(): dict(v) for k, v in (region_defaults or {}).items()
+        }
 
     def format_field_token(self, field_meta: Mapping[str, Any]) -> str:
         fid = str(field_meta["field_id"])
@@ -103,6 +139,11 @@ class BlueprintExpander:
         seen_hashes: set[tuple[str, int, str]] = set()
         settings_combos: list[tuple[str, dict[str, Any]]] = []
 
+        reg_cfg = self.region_defaults.get(region.upper(), {})
+        use_country_wrapper = bool(reg_cfg.get("country_wrapper", region.upper() in ("ASI", "GLB") and bool(self.region_defaults)))
+        default_trunc = reg_cfg.get("truncation", self.simulation_defaults.get("truncation", 0.08))
+        default_max_trade = reg_cfg.get("maxTrade", self.simulation_defaults.get("maxTrade", "OFF"))
+
         for univ_val in univ_list:
             for neut_val in neut_list:
                 settings_json = {
@@ -113,14 +154,14 @@ class BlueprintExpander:
                     "neutralization": neut_val,
                     "decay": int(decay if decay is not None else self.simulation_defaults.get("decay", 4)),
                     "truncation": float(
-                        truncation
-                        if truncation is not None
-                        else self.simulation_defaults.get("truncation", 0.08)
+                        min(float(truncation), float(reg_cfg["truncation"]))
+                        if truncation is not None and "truncation" in reg_cfg
+                        else (truncation if truncation is not None else default_trunc)
                     ),
                     "pasteurization": self.simulation_defaults.get("pasteurization", "ON"),
                     "nanHandling": self.simulation_defaults.get("nanHandling", "ON"),
                     "unitHandling": self.simulation_defaults.get("unitHandling", "VERIFY"),
-                    "maxTrade": self.simulation_defaults.get("maxTrade", "OFF"),
+                    "maxTrade": default_max_trade,
                     "language": self.simulation_defaults.get("language", "FASTEXPR"),
                     "visualization": bool(self.simulation_defaults.get("visualization", False)),
                 }
@@ -138,6 +179,8 @@ class BlueprintExpander:
                 continue
 
             raw_expr = template_expr.format(**mapping)
+            if use_country_wrapper:
+                raw_expr = prefer_country_wrappers(raw_expr)
             report = self.validator.validate(
                 raw_expr,
                 track=track,

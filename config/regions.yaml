@@ -1,0 +1,35 @@
+# Per-region upstream simulation defaults and multi-country neutralization/wrapper settings.
+ASI:
+  maxTrade: "ON"
+  truncation: 0.03
+  country_wrapper: true
+  neutralizations:
+    ["COUNTRY", "SUBINDUSTRY", "INDUSTRY", "SECTOR", "MARKET", "STATISTICAL", "REVERSION_AND_MOMENTUM", "CROWDING", "FAST", "SLOW", "SLOW_AND_FAST"]
+
+GLB:
+  maxTrade: "ON"
+  truncation: 0.03
+  country_wrapper: true
+  neutralizations:
+    ["COUNTRY", "SUBINDUSTRY", "INDUSTRY", "SECTOR", "MARKET", "STATISTICAL", "REVERSION_AND_MOMENTUM", "CROWDING", "FAST", "SLOW", "SLOW_AND_FAST"]
+
+EUR:
+  maxTrade: "OFF"
+  truncation: 0.08
+  country_wrapper: false
+  neutralizations:
+    ["COUNTRY", "SUBINDUSTRY", "INDUSTRY", "SECTOR", "MARKET", "STATISTICAL", "REVERSION_AND_MOMENTUM", "CROWDING", "FAST", "SLOW", "SLOW_AND_FAST"]
+
+AMR:
+  maxTrade: "OFF"
+  truncation: 0.08
+  country_wrapper: false
+  neutralizations:
+    ["COUNTRY", "SUBINDUSTRY", "INDUSTRY", "SECTOR", "MARKET", "STATISTICAL", "REVERSION_AND_MOMENTUM", "CROWDING", "FAST", "SLOW", "SLOW_AND_FAST"]
+
+USA:
+  maxTrade: "OFF"
+  truncation: 0.08
+  country_wrapper: false
+  neutralizations:
+    ["SUBINDUSTRY", "INDUSTRY", "SECTOR", "MARKET", "STATISTICAL", "REVERSION_AND_MOMENTUM", "CROWDING", "FAST", "SLOW", "SLOW_AND_FAST"]

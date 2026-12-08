@@ -280,7 +280,11 @@ class BrainProfiler:
             stage1_max_ops_with_sign_absorption=self.settings.power_pool.stage1_max_ops_with_sign_absorption,
             max_unique_fields=self.settings.power_pool.max_unique_fields,
         )
-        expander = BlueprintExpander(validator, self.settings.simulation_defaults)
+        expander = BlueprintExpander(
+            validator,
+            self.settings.simulation_defaults,
+            region_defaults=self.settings.regions,
+        )
 
         inserted_bps = 0
         enqueued_sims = 0
