@@ -78,6 +78,14 @@ class PortfolioGate:
                     sent_to_decorrelator += await self.decorrelator.decorrelate_near_miss(sim)
                 continue
 
+            submittable, corr_failed = await self._verify_brain_submittable(
+                alpha_id, track=track, sharpe=float(sim.get("sharpe") or 0.0)
+            )
+            if not submittable:
+                if corr_failed and self.decorrelator is not None:
+                    sent_to_decorrelator += await self.decorrelator.decorrelate_near_miss(sim)
+                continue
+
             ac_ir: float | None = None
             if track == "POWER_POOL" and cand_series is not None:
                 active_combo_ids = [
@@ -117,6 +125,53 @@ class PortfolioGate:
         if promoted > 0:
             await self.db.rerank_staging_vault()
         return {"promoted": promoted, "decorrelated": sent_to_decorrelator}
+
+    async def _verify_brain_submittable(
+        self,
+        alpha_id: str | None,
+        *,
+        track: str,
+        sharpe: float,
+    ) -> tuple[bool, bool]:
+        """Verify live BRAIN /check passes without hard FAILs and matches track eligibility."""
+        if not alpha_id or self.auth is None:
+            return True, False
+        try:
+            alpha_resp = await self.auth.request("GET", f"/alphas/{alpha_id}")
+            chk_resp = await self.auth.request_with_202_poll("GET", f"/alphas/{alpha_id}/check")
+        except Exception:
+            return False, False
+
+        if chk_resp.status_code != 200 or not chk_resp.content:
+            return False, False
+
+        checks = (chk_resp.json().get("is") or {}).get("checks") or []
+        quota_only = {"REGULAR_SUBMISSION", "POWER_POOL_SUBMISSION"}
+        failed_names = {
+            str(c.get("name", "")).upper()
+            for c in checks
+            if str(c.get("result", "")).upper() == "FAIL"
+        } - quota_only
+        if failed_names:
+            corr_failed = any(
+                n in failed_names
+                for n in ("SELF_CORRELATION", "PROD_CORRELATION", "POWER_POOL_CORRELATION")
+            )
+            return False, corr_failed
+
+        if track == "POWER_POOL" and alpha_resp.status_code == 200 and alpha_resp.content:
+            cls_ids = {
+                str(c.get("id", "")).upper()
+                for c in (alpha_resp.json().get("classifications") or [])
+                if isinstance(c, dict)
+            }
+            reg_floor = float(
+                (self.settings.funnel.get("stage3") or {}).get("regular_sharpe_floor", 1.58)
+            )
+            if "POWER_POOL:POWER_POOL_ELIGIBLE" not in cls_ids and sharpe < reg_floor:
+                return False, False
+
+        return True, False
 
     async def _fetch_pc_score(self, alpha_id: str | None) -> float | None:
         if not alpha_id or self.auth is None:

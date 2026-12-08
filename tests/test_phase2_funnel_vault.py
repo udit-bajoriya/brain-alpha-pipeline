@@ -25,6 +25,7 @@ from src.mining.funnel import (
     compute_calendar_year_pnl_shares,
     compute_daily_dsr,
     crossover_expressions,
+    has_strict_check_failure,
     mutate_single_dimension,
     passes_stage3_plateau,
 )
@@ -758,3 +759,78 @@ async def test_hypothesis_md_bidirectional_sync(tmp_path: Path) -> None:
         assert len(queued) == res["user_sims_enqueued"]
     finally:
         await db.close()
+
+
+@pytest.mark.asyncio
+async def test_vault_gate_requires_live_brain_submittable_checks(tmp_path: Path) -> None:
+    assert has_strict_check_failure([{"name": "LOW_ASI_JPN_SHARPE", "result": "FAIL"}])
+    assert has_strict_check_failure([{"name": "LOW_ROBUST_UNIVERSE_RETURNS", "result": "FAIL"}])
+    assert not has_strict_check_failure([{"name": "LOW_SHARPE", "result": "WARNING"}])
+
+    class _MockResp:
+        def __init__(self, status_code: int, payload: dict[str, object]) -> None:
+            self.status_code = status_code
+            self._payload = payload
+            self.content = json.dumps(payload).encode("utf-8")
+
+        def json(self) -> dict[str, object]:
+            return self._payload
+
+    class _FakeAuth:
+        def __init__(self, routes: dict[str, dict[str, object]]) -> None:
+            self.routes = routes
+
+        async def request(self, _method: str, path: str) -> _MockResp:
+            return _MockResp(200, self.routes.get(path, {}))
+
+        async def request_with_202_poll(self, _method: str, path: str) -> _MockResp:
+            return _MockResp(200, self.routes.get(path, {}))
+
+    settings = get_settings()
+    pnl_store = PnLStore(tmp_path / "pnl", window_years=4, min_overlap_days=60)
+
+    bad_auth = _FakeAuth(
+        {
+            "/alphas/BAD_PP": {"classifications": [{"id": "DATA_USAGE:SINGLE_DATA_SET"}]},
+            "/alphas/BAD_PP/check": {
+                "is": {
+                    "checks": [
+                        {"name": "LOW_ASI_JPN_SHARPE", "result": "PASS"},
+                        {"name": "POWER_POOL_CORRELATION", "result": "PASS"},
+                    ]
+                }
+            },
+            "/alphas/FAIL_CHK": {"classifications": [{"id": "POWER_POOL:POWER_POOL_ELIGIBLE"}]},
+            "/alphas/FAIL_CHK/check": {
+                "is": {"checks": [{"name": "LOW_ROBUST_UNIVERSE_RETURNS", "result": "FAIL"}]}
+            },
+            "/alphas/GOOD_PP": {"classifications": [{"id": "POWER_POOL:POWER_POOL_ELIGIBLE"}]},
+            "/alphas/GOOD_PP/check": {
+                "is": {
+                    "checks": [
+                        {"name": "LOW_SHARPE", "result": "WARNING"},
+                        {"name": "POWER_POOL_CORRELATION", "result": "PASS"},
+                    ]
+                }
+            },
+        }
+    )
+    gate = PortfolioGate(settings, None, pnl_store, auth=bad_auth)  # type: ignore[arg-type]
+
+    # Missing POWER_POOL_ELIGIBLE classification at Sharpe 1.03 -> rejected
+    ok_bad_cls, corr_bad_cls = await gate._verify_brain_submittable(
+        "BAD_PP", track="POWER_POOL", sharpe=1.03
+    )
+    assert not ok_bad_cls and not corr_bad_cls
+
+    # Any FAIL check -> rejected
+    ok_fail, corr_fail = await gate._verify_brain_submittable(
+        "FAIL_CHK", track="POWER_POOL", sharpe=1.40
+    )
+    assert not ok_fail and not corr_fail
+
+    # Eligible Power Pool + zero FAILs -> accepted
+    ok_good, corr_good = await gate._verify_brain_submittable(
+        "GOOD_PP", track="POWER_POOL", sharpe=1.20
+    )
+    assert ok_good and not corr_good

@@ -11,24 +11,24 @@ Format examples:
 
 <!-- PIPELINE:AUTO_GENERATED_START -->
 ## Pipeline Hypotheses, Findings & Learnings *(Auto-Updated)*
-- **Queue Snapshot:** Stage 1 `QUEUED=59` | Stage 2 `QUEUED=101` | Stage 3 `QUEUED=107` | Staging Vault=`1` *(refreshed: 2026-12-08 10:28 UTC)*
+- **Queue Snapshot:** Stage 1 `QUEUED=54` | Stage 2 `QUEUED=102` | Stage 3 `QUEUED=92` | Staging Vault=`0` *(refreshed: 2026-12-08 10:43 UTC)*
 
 ### Active Blueprints & Hypotheses (Top / Recent)
 | Track | Region | Family | Hypothesis | Template Expr | Completed | Best Sharpe |
 | :--- | :--- | :--- | :--- | :--- | :---: | :---: |
-| `POWER_POOL` | `ASI` | `pp_ts_corr_momentum` | Rolling co-movement between fundamental/market fields ranks intra-industry decoupling. | `group_rank(ts_corr({f1}, {f2}, {d1}), {grp})` | 15/34 | 3.86 |
-| `REGULAR` | `USA` | `reg_ts_regression_residual` | Orthogonal residual of signal against market/price factor isolates pure idiosyncratic alpha. | `rank(ts_regression({f1}, {f2}, {d1}, rettype=0))` | 196/301 | 3.15 |
-| `POWER_POOL` | `ASI` | `pp_asi_corr_volume_coupling` | Rolling co-movement between ASI sentiment/DL signals and volume detects informed institutional accumulation. | `group_neutralize(ts_corr({f1}, volume, {d1}), {grp})` | 17/27 | 2.38 |
+| `POWER_POOL` | `ASI` | `pp_ts_corr_momentum` | Rolling co-movement between fundamental/market fields ranks intra-industry decoupling. | `group_rank(ts_corr({f1}, {f2}, {d1}), {grp})` | 15/38 | 3.86 |
+| `REGULAR` | `USA` | `reg_ts_regression_residual` | Orthogonal residual of signal against market/price factor isolates pure idiosyncratic alpha. | `rank(ts_regression({f1}, {f2}, {d1}, rettype=0))` | 205/302 | 3.15 |
+| `POWER_POOL` | `ASI` | `pp_asi_corr_volume_coupling` | Rolling co-movement between ASI sentiment/DL signals and volume detects informed institutional accumulation. | `group_neutralize(ts_corr({f1}, volume, {d1}), {grp})` | 17/28 | 2.38 |
 | `REGULAR` | `USA` | `reg_regime_gated_reversion` | Regime-conditioned z-score reversion trades only during smoothed liquidity/activity expansion without stale lo | `if_else(ts_mean({f2}, 40) > ts_mean({f2}, 120), rank(ts_zscore({f1}, {` | 60/104 | 1.93 |
-| `POWER_POOL` | `ASI` | `pp_asi_ai_news_surprise` | ASI Dec26 AI news & NLP sentiment z-score captures under-reacted regional earnings/news catalysts within 2 ope | `group_neutralize(ts_zscore({f1}, {d1}), {grp})` | 41/90 | 1.51 |
+| `POWER_POOL` | `ASI` | `pp_asi_ai_news_surprise` | ASI Dec26 AI news & NLP sentiment z-score captures under-reacted regional earnings/news catalysts within 2 ope | `group_neutralize(ts_zscore({f1}, {d1}), {grp})` | 41/93 | 1.51 |
 | `REGULAR` | `USA` | `reg_analyst_fundamental_spread` | Divergence between fundamental/analyst updates and trailing price returns captures delayed expectation reprici | `group_neutralize(rank(ts_delta({f1}, {d1})) - rank(ts_delta(close, {d1` | 1/6 | 1.41 |
-| `POWER_POOL` | `ASI` | `pp_asi_nlp_price_divergence` | Spread between sustained ASI NLP/DL signal and trailing price change captures delayed information diffusion wi | `rank(ts_mean({f1}, {d1})) - rank(ts_delta(close, {d1}))` | 18/41 | 1.29 |
-| `POWER_POOL` | `ASI` | `pp_asi_ai_news_surprise` | ASI Dec26 AI news & NLP sentiment z-score captures under-reacted regional earnings/news catalysts within 2 ope | `group_neutralize(ts_zscore({f1}, {d1}), {grp})` | 78/106 | 1.20 |
-| `POWER_POOL` | `ASI` | `pp_ts_rank_group_norm` | Cross-sectional group-neutralized time-series rank captures persistent asset anomalies within 2 operators. | `group_neutralize(ts_rank({f1}, {d1}), {grp})` | 11/14 | 1.09 |
+| `POWER_POOL` | `ASI` | `pp_asi_nlp_price_divergence` | Spread between sustained ASI NLP/DL signal and trailing price change captures delayed information diffusion wi | `rank(ts_mean({f1}, {d1})) - rank(ts_delta(close, {d1}))` | 18/46 | 1.29 |
+| `POWER_POOL` | `ASI` | `pp_asi_ai_news_surprise` | ASI Dec26 AI news & NLP sentiment z-score captures under-reacted regional earnings/news catalysts within 2 ope | `group_neutralize(ts_zscore({f1}, {d1}), {grp})` | 78/107 | 1.20 |
+| `POWER_POOL` | `ASI` | `pp_ts_rank_group_norm` | Cross-sectional group-neutralized time-series rank captures persistent asset anomalies within 2 operators. | `group_neutralize(ts_rank({f1}, {d1}), {grp})` | 11/15 | 1.09 |
 | `POWER_POOL` | `ASI` | `pp_asi_quantile_tails` | Gaussian-mapped time-series quantile stabilizes skewed ASI NLP/model distributions without outlier distortion. | `group_neutralize(ts_quantile({f1}, {d1}, driver=gaussian), {grp})` | 4/5 | 1.02 |
-| `REGULAR` | `USA` | `reg_usa_liquidity_regime_regression` | Combines top-performing USA regression residual with smoothed liquidity expansion gating to raise 2Y stability | `if_else(ts_mean(adv20, 40) > ts_mean(adv20, 120), rank(ts_regression({` | 2/13 | 0.95 |
+| `REGULAR` | `USA` | `reg_usa_liquidity_regime_regression` | Combines top-performing USA regression residual with smoothed liquidity expansion gating to raise 2Y stability | `if_else(ts_mean(adv20, 40) > ts_mean(adv20, 120), rank(ts_regression({` | 2/14 | 0.95 |
 | `REGULAR` | `USA` | `reg_ts_regression_residual` | Orthogonal residual of signal against market/price factor isolates pure idiosyncratic alpha. | `rank(ts_regression({f1}, {f2}, {d1}, rettype=0))` | 10/10 | 0.75 |
-| `REGULAR` | `USA` | `reg_usa_short_long_ema_crossover` | Slow-minus-fast moving average spread on analyst/sentiment/fundamental updates captures persistent drift. | `group_rank(ts_mean({f1}, {d1}) - ts_mean({f1}, {d2}), {grp})` | 4/9 | 0.71 |
+| `REGULAR` | `USA` | `reg_usa_short_long_ema_crossover` | Slow-minus-fast moving average spread on analyst/sentiment/fundamental updates captures persistent drift. | `group_rank(ts_mean({f1}, {d1}) - ts_mean({f1}, {d2}), {grp})` | 4/10 | 0.71 |
 | `REGULAR` | `USA` | `reg_usa_liquidity_regime_regression` | Combines top-performing USA regression residual with smoothed liquidity expansion gating to raise 2Y stability | `if_else(ts_mean(adv20, 40) > ts_mean(adv20, 120), rank(ts_regression({` | 1/6 | 0.69 |
 | `POWER_POOL` | `ASI` | `pp_ts_corr_momentum` | Rolling co-movement between fundamental/market fields ranks intra-industry decoupling. | `group_rank(ts_corr({f1}, {f2}, {d1}), {grp})` | 30/30 | 0.54 |
 | `REGULAR` | `USA` | `reg_group_zscore_momentum_decay` | Linearly decayed cross-sectional z-score normalized by sector/industry reduces turnover while preserving persi | `group_neutralize(ts_decay_linear(zscore({f1}), {d1}), {grp})` | 40/42 | 0.53 |
@@ -50,6 +50,7 @@ Format examples:
 ### Ollama Stage 3 Critic Learnings
 | Track | Failures | Strategy | Child Repair | Parent -> Child (Sharpe / TO) | Reward |
 | :--- | :--- | :--- | :--- | :--- | :---: |
+| `REGULAR` | `HIGH_TURNOVER+LOW_FITNESS` | `ts_decay_wrap` | `ts_decay_linear(-rank(ts_regression(close, vwap, 60, rettype=0)),` | 3.04->pending / 1.30->— | pending |
 | `POWER_POOL` | `LOW_2Y_SHARPE+LOW_ASI_JPN_SHARPE+LOW_FITNESS+LOW_ROBUST_UNIVERSE+LOW_SHARPE` | `decay_or_neut_tune` | `ts_decay_linear(rank(ts_delta(close, 20)), 10)` | 1.13->pending / 0.56->— | pending |
 | `POWER_POOL` | `LOW_2Y_SHARPE+LOW_ASI_JPN_SHARPE+LOW_FITNESS+LOW_ROBUST_UNIVERSE+LOW_SHARPE` | `window_extend` | `rank(ts_delta(close, 20))` | 1.13->pending / 0.56->— | pending |
 | `POWER_POOL` | `LOW_2Y_SHARPE+LOW_ASI_JPN_SHARPE+LOW_FITNESS+LOW_SHARPE` | `decay_or_neut_tune` | `-group_neutralize(ts_zscore(analyst_reference_count_sum, 120), su` | 0.97->pending / 0.49->— | pending |
@@ -59,5 +60,5 @@ Format examples:
 | `REGULAR` | `HIGH_TURNOVER+LOW_FITNESS` | `ts_decay_wrap` | `ts_decay_linear(-rank(ts_regression(close, vwap, 120, rettype=0))` | 3.15->pending / 1.30->— | pending |
 
 ### Staging Vault Candidates
-- **pwx1gXoj** (`PURE_PP`, status=`CANDIDATE`): Pending rationale
+_No alphas promoted to Staging Vault yet._
 <!-- PIPELINE:AUTO_GENERATED_END -->

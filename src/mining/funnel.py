@@ -177,14 +177,10 @@ def soft_check_penalty(checks: Sequence[Mapping[str, Any]] | None) -> float:
 
 
 def has_strict_check_failure(checks: Sequence[Mapping[str, Any]] | None) -> bool:
+    """Reject any alpha with any live BRAIN FAIL check (submission button disabled)."""
     if not checks:
         return False
-    for chk in checks:
-        name = str(chk.get("name") or "").upper()
-        result = str(chk.get("result") or "").upper()
-        if name in _STRICT_STAGE3_CHECKS and result == "FAIL":
-            return True
-    return False
+    return any(str(chk.get("result") or "").upper() == "FAIL" for chk in checks)
 
 
 # ----------------------------------------------------------------------

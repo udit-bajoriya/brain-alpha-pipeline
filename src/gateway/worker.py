@@ -270,7 +270,7 @@ class SimulationWorker:
             alpha_id = str(outcome["alpha"])
             alpha_details = await self.submitter.fetch_alpha_details(alpha_id)
             check_payload: dict[str, Any] | None = None
-            if sim["track"] == "POWER_POOL" and int(sim["stage"]) == 3:
+            if int(sim["stage"]) == 3:
                 try:
                     chk_resp = await self.auth.request_with_202_poll("GET", f"/alphas/{alpha_id}/check")
                     if chk_resp.status_code == 200 and chk_resp.content:
