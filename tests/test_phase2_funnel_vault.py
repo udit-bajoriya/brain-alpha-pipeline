@@ -728,7 +728,7 @@ async def test_hypothesis_md_bidirectional_sync(tmp_path: Path) -> None:
         hyp_path.write_text(
             "# My Research Notes\n"
             "Keep this note untouched.\n\n"
-            "- [ ] [POWER_POOL | ASI] group_rank(ts_ir({f1}, {d1}), country) :: ASI sentiment IR\n"
+            "- [ ] [POWER_POOL | ASI] group_rank(ts_zscore({f1}, {d1}), country) :: ASI sentiment IR\n"
             "- [ ] [REGULAR | USA] Test if 20-day news surprise z-score mean reverts\n\n"
             f"{AUTO_START}\nold placeholder\n{AUTO_END}\n",
             encoding="utf-8",

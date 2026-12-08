@@ -32,7 +32,7 @@ Add your own alpha ideas or FastExpr templates below using `- [ ] ...` bullets.
 The live worker checks this file automatically, converts pending `[ ]` ideas into validated Stage 1 blueprints & simulations, marks them `[x]`, and updates the pipeline summary below without overwriting your notes.
 
 Format examples:
-- `[POWER_POOL | ASI] group_rank(ts_ir({f1}, 20), country) :: Country-neutral news sentiment momentum`
+- `[POWER_POOL | ASI] group_rank(ts_zscore({f1}, 20), country) :: Country-neutral news sentiment momentum`
 - `[REGULAR | USA] Test whether 20-day news surprise divided by 60-day volatility predicts short-term reversal`
 
 ## User Ideas & Hypotheses

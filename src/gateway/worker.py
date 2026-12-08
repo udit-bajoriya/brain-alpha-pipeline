@@ -299,6 +299,12 @@ class SimulationWorker:
 
         for sim, outcome in zip(sims, outcomes):
             status = str(outcome.get("status", "")).upper()
+            if status == "CANCELLED":
+                await self.db.mark_simulation_failed(
+                    sim["sim_id"], "QUEUED", "Sibling error caused batch cancellation"
+                )
+                stats["requeued"] += 1
+                continue
             if status in ("ERROR", "FAILED") or not outcome.get("alpha"):
                 err_msg = str(outcome.get("message") or outcome.get("detail") or outcome)
                 stats["failed_syntax"] += 1

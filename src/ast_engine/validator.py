@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
@@ -76,6 +77,8 @@ class FastExprValidator:
         field_types: Mapping[str, str] | None = None,
     ) -> ValidationReport:
         errors: list[str] = []
+        if re.search(r"\b\d+(?:\.\d+)?[eE][+-]?\d+\b", expr):
+            errors.append("Scientific notation literals (e.g. 1e-6) are not supported in BRAIN FastExpr")
         try:
             ast = parse_expr(expr)
         except FastExprSyntaxError as exc:

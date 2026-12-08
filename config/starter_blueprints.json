@@ -19,7 +19,7 @@
   {
     "track": "POWER_POOL",
     "template_family": "pp_rank_ratio_delta",
-    "template_expr": "rank(ts_delta({f1}, {d1}) / (ts_std_dev({f1}, {d2}) + 1e-6))",
+    "template_expr": "rank(ts_delta({f1}, {d1}) / (ts_std_dev({f1}, {d2}) + 0.000001))",
     "hypothesis": "Volatility-scaled signal innovation rank captures risk-adjusted information shock while keeping operator budget <= 5.",
     "region": "USA",
     "universe": "TOP3000",
@@ -121,7 +121,7 @@
   {
     "track": "REGULAR",
     "template_family": "reg_info_ratio_cross_section",
-    "template_expr": "group_rank(ts_ir({f1}, {d1}) - ts_ir({f2}, {d1}), {grp})",
+    "template_expr": "group_rank(ts_zscore({f1}, {d1}) - ts_zscore({f2}, {d1}), {grp})",
     "hypothesis": "Spread in rolling signal-to-noise ratios across non-price datasets and price momentum isolates high-conviction dispersion.",
     "region": "USA",
     "universe": "TOP3000",

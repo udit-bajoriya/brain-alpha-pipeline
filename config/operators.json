@@ -67,7 +67,6 @@
     "ts_corr": {"category": "time_series", "min_arity": 3, "max_arity": 3, "arg_types": ["expr", "expr", "number"], "return_type": "MATRIX", "counts_toward_pp_limit": true, "requires_vector_input": false},
     "ts_covariance": {"category": "time_series", "min_arity": 3, "max_arity": 3, "arg_types": ["expr", "expr", "number"], "return_type": "MATRIX", "counts_toward_pp_limit": true, "requires_vector_input": false},
     "ts_decay_linear": {"category": "time_series", "min_arity": 2, "max_arity": 3, "arg_types": ["expr", "number", "number"], "return_type": "MATRIX", "counts_toward_pp_limit": true, "requires_vector_input": false},
-    "ts_ir": {"category": "time_series", "min_arity": 2, "max_arity": 2, "arg_types": ["expr", "number"], "return_type": "MATRIX", "counts_toward_pp_limit": true, "requires_vector_input": false},
     "ts_zscore": {"category": "time_series", "min_arity": 2, "max_arity": 2, "arg_types": ["expr", "number"], "return_type": "MATRIX", "counts_toward_pp_limit": true, "requires_vector_input": false},
     "ts_scale": {"category": "time_series", "min_arity": 2, "max_arity": 3, "arg_types": ["expr", "number", "number"], "return_type": "MATRIX", "counts_toward_pp_limit": true, "requires_vector_input": false},
     "ts_quantile": {"category": "time_series", "min_arity": 2, "max_arity": 3, "arg_types": ["expr", "number", "any"], "return_type": "MATRIX", "counts_toward_pp_limit": true, "requires_vector_input": false},

@@ -35,7 +35,7 @@
   {
     "track": "POWER_POOL",
     "template_family": "pp_asi_signal_to_noise_ir",
-    "template_expr": "group_rank(ts_ir({f1}, {d1}), {grp})",
+    "template_expr": "group_rank(ts_zscore({f1}, {d1}), {grp})",
     "hypothesis": "Rolling signal-to-noise ratio of ASI behavioral/insider/DL factors ranks high-conviction cross-sectional anomalies in 2 ops.",
     "region": "ASI",
     "universe": "MINVOL1M",
@@ -69,7 +69,7 @@
   {
     "track": "POWER_POOL",
     "template_family": "pp_asi_vol_scaled_shock",
-    "template_expr": "rank(ts_av_diff({f1}, {d1}) / (ts_std_dev({f1}, {d2}) + 1e-6))",
+    "template_expr": "rank(ts_av_diff({f1}, {d1}) / (ts_std_dev({f1}, {d2}) + 0.000001))",
     "hypothesis": "Volatility-normalized innovation from rolling mean isolates regime-independent ASI news & behavioral surprises.",
     "region": "ASI",
     "universe": "MINVOL1M",
@@ -254,7 +254,7 @@
   {
     "track": "REGULAR",
     "template_family": "reg_usa_winsorized_ir_spread",
-    "template_expr": "winsorize(group_neutralize(ts_ir({f1}, {d1}) - ts_ir(returns, {d1}), {grp}), 3)",
+    "template_expr": "winsorize(group_neutralize(ts_zscore({f1}, {d1}) - ts_zscore(returns, {d1}), {grp}), 3)",
     "hypothesis": "Winsorized information-ratio spread between non-price signals and market returns boosts fitness and drawdown stability.",
     "region": "USA",
     "universe": "TOP3000",
