@@ -26,6 +26,7 @@ from src.llm.ollama_client import OllamaClient
 from src.mining.decorrelator import Decorrelator
 from src.mining.funnel import FunnelEngine
 from src.mining.hypothesis_sync import HypothesisSyncManager
+from src.mining.paper_miner import PaperHypothesisMiner
 from src.mining.portfolio_gate import PortfolioGate, rescore_staging_vault
 from src.mining.profiler import BrainProfiler
 from src.mining.theme_sync import ThemeSyncManager
@@ -415,6 +416,41 @@ def sync_hypotheses() -> None:
         try:
             res = await syncer.sync(refresh_summary=True)
             console.print(f"[green]hypothesis.md synced: {res}[/green]")
+        finally:
+            await ollama.close()
+            await db.close()
+
+    asyncio.run(_run())
+
+
+@app.command("mine-papers")
+def mine_papers(
+    query: Optional[str] = typer.Option(None, help="Optional topic keyword override"),
+    limit: int = typer.Option(4, help="Max new papers to process"),
+    no_sync: bool = typer.Option(False, help="Append to hypothesis.md without immediately seeding Stage 1"),
+) -> None:
+    """Mine arXiv q-fin & OpenAlex papers into validated FastExpr ideas in hypothesis.md."""
+    async def _run() -> None:
+        settings = get_settings()
+        db = await _open_db()
+        validator = FastExprValidator(
+            max_ops_post_wrap=settings.power_pool.max_ops_post_wrap,
+            stage1_max_ops_raw=settings.power_pool.stage1_max_ops_raw,
+            stage1_max_ops_with_sign_absorption=settings.power_pool.stage1_max_ops_with_sign_absorption,
+            max_unique_fields=settings.power_pool.max_unique_fields,
+        )
+        ollama = OllamaClient(
+            base_url=settings.llm.ollama_url,
+            model=settings.llm.model_alias,
+            num_ctx=settings.llm.num_ctx,
+            think=settings.llm.think,
+        )
+        miner = PaperHypothesisMiner(settings, db, validator, ollama)
+        try:
+            res = await miner.mine_papers(
+                custom_query=query, limit=limit, auto_sync=not no_sync
+            )
+            console.print(f"[green]Paper Miner Result: {res}[/green]")
         finally:
             await ollama.close()
             await db.close()

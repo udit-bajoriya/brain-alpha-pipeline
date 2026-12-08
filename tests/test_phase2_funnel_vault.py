@@ -11,6 +11,7 @@ from uuid import uuid4
 import numpy as np
 import pandas as pd
 import pytest
+import httpx
 
 from src.ast_engine.canonicalizer import canonicalize, compute_settings_hash
 from src.ast_engine.expander import BlueprintExpander
@@ -30,6 +31,7 @@ from src.mining.funnel import (
     passes_stage3_plateau,
 )
 from src.mining.hypothesis_sync import AUTO_END, AUTO_START, HypothesisSyncManager
+from src.mining.paper_miner import PaperHypothesisMiner
 from src.mining.portfolio_gate import PortfolioGate
 
 
@@ -834,3 +836,136 @@ async def test_vault_gate_requires_live_brain_submittable_checks(tmp_path: Path)
         "GOOD_PP", track="POWER_POOL", sharpe=1.20
     )
     assert ok_good and not corr_good
+
+
+@pytest.mark.asyncio
+async def test_paper_miner_fetches_validates_and_seeds_hypothesis_md(tmp_path: Path) -> None:
+    db_dsn = os.getenv(
+        "POSTGRES_TEST_DSN", "postgresql://uditbajoriya@127.0.0.1:5432/brain_alpha_test"
+    )
+    db = Database(db_dsn)
+    try:
+        await db.connect()
+    except Exception as exc:
+        pytest.skip(f"PostgreSQL test database unavailable: {exc}")
+
+    arxiv_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <id>http://arxiv.org/abs/2501.00001v1</id>
+        <published>2025-01-10T00:00:00Z</published>
+        <title>News Sentiment Diffusion Across Asian Equities</title>
+        <summary>We document delayed cross-sectional equity return predictability from country-adjusted news sentiment persistence in Asian markets.</summary>
+      </entry>
+    </feed>"""
+
+    openalex_json = {
+        "results": [
+            {
+                "id": "https://openalex.org/W123456",
+                "title": "Short Interest and Earnings Revisions",
+                "doi": "https://doi.org/10.1000/test",
+                "publication_date": "2024-06-01",
+                "abstract_inverted_index": {
+                    "Cross-sectional": [0],
+                    "stock": [1],
+                    "returns": [2],
+                    "respond": [3],
+                    "slowly": [4],
+                    "to": [5],
+                    "institutional": [6],
+                    "sentiment": [7],
+                    "shifts": [8],
+                    "and": [9],
+                    "revisions": [10],
+                    "across": [11],
+                    "global": [12],
+                    "markets.": [13],
+                },
+            }
+        ]
+    }
+
+    def transport_handler(request: httpx.Request) -> httpx.Response:
+        if "arxiv.org" in request.url.host:
+            return httpx.Response(200, text=arxiv_xml)
+        if "openalex.org" in request.url.host:
+            return httpx.Response(200, json=openalex_json)
+        return httpx.Response(404)
+
+    class _FakePaperOllama:
+        async def chat(self, prompt: str, **_kwargs: object) -> dict[str, object]:
+            assert "Abstract:" in prompt
+            return {
+                "message": {
+                    "content": json.dumps(
+                        {
+                            "ideas": [
+                                {
+                                    "track": "POWER_POOL",
+                                    "region": "ASI",
+                                    "expr": "group_rank(ts_decay_linear(aggregate_sentiment_total, 10), country)",
+                                    "hypothesis": "Smoothed country-neutral news sentiment predicts Asian equity outperformance.",
+                                },
+                                {
+                                    "track": "REGULAR",
+                                    "region": "USA",
+                                    "expr": "rank(nonexistent_hallucinated_field)",
+                                    "hypothesis": "Should be filtered out because field is not in DB.",
+                                },
+                            ]
+                        }
+                    )
+                }
+            }
+
+    try:
+        await db.init_schema(PROJECT_ROOT / "sql" / "schema.sql")
+        async with db.pool.acquire() as conn:
+            await conn.execute(
+                "TRUNCATE mined_papers, critic_episodes, staging_vault, simulations, blueprints, submitted_alphas, powerpool_themes, data_fields, datasets, gateway_state RESTART IDENTITY CASCADE"
+            )
+
+        await db.upsert_data_fields(
+            [
+                {
+                    "field_id": "aggregate_sentiment_total",
+                    "dataset_id": "news85",
+                    "region": "ASI",
+                    "delay": 1,
+                    "universe": "MINVOL1M",
+                    "field_type": "MATRIX",
+                    "coverage": 0.90,
+                    "user_count": 40,
+                }
+            ]
+        )
+
+        hyp_path = tmp_path / "hypothesis.md"
+        settings = get_settings()
+        validator = FastExprValidator()
+        miner = PaperHypothesisMiner(
+            settings,
+            db,
+            validator,
+            _FakePaperOllama(),  # type: ignore[arg-type]
+            hypothesis_path=hyp_path,
+            transport=httpx.MockTransport(transport_handler),
+        )
+
+        res1 = await miner.mine_papers(limit=1, auto_sync=True)
+        assert res1["papers_mined"] == 1
+        assert res1["ideas_appended"] == 1
+        assert res1["sims_enqueued"] > 0
+
+        text = hyp_path.read_text(encoding="utf-8")
+        assert "aggregate_sentiment_total" in text
+        assert "nonexistent_hallucinated_field" not in text
+        assert "Recently Mined Research Papers" in text
+        assert "News Sentiment Diffusion Across Asian Equities" in text
+
+        # Second pass skips already-mined arXiv paper and mines OpenAlex paper cleanly
+        res2 = await miner.mine_papers(limit=2, auto_sync=True)
+        assert res2["papers_mined"] == 1
+    finally:
+        await db.close()

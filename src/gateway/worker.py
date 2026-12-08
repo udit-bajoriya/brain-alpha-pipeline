@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 from typing import Any
 
 from src.ast_engine.canonicalizer import canonicalize
@@ -19,6 +20,7 @@ from src.llm.ollama_client import OllamaClient
 from src.mining.decorrelator import Decorrelator
 from src.mining.funnel import FunnelEngine
 from src.mining.hypothesis_sync import HypothesisSyncManager
+from src.mining.paper_miner import PaperHypothesisMiner
 from src.mining.portfolio_gate import PortfolioGate
 from src.mining.profiler import BrainProfiler
 
@@ -117,6 +119,9 @@ class SimulationWorker:
         self.hypothesis_sync = hypothesis_sync or HypothesisSyncManager(
             settings, db, validator, ollama=ollama
         )
+        self.paper_miner = (
+            PaperHypothesisMiner(settings, db, validator, ollama) if ollama is not None else None
+        )
         self._cycle_count = 0
 
     async def allowed_tracks(self) -> list[str]:
@@ -147,6 +152,22 @@ class SimulationWorker:
                 stats["user_ideas"] = user_ideas
         except Exception:
             pass
+
+        pm_cfg = self.settings.funnel.get("paper_miner", {})
+        if self.paper_miner is not None and bool(pm_cfg.get("enabled", True)):
+            try:
+                today_str = datetime.now(timezone.utc).date().isoformat()
+                pm_state = await self.db.get_gateway_state("last_paper_mine") or {}
+                if pm_state.get("date") != today_str:
+                    pm_res = await self.paper_miner.mine_papers(auto_sync=True)
+                    await self.db.set_gateway_state(
+                        "last_paper_mine",
+                        {"date": today_str, **pm_res},
+                    )
+                    if pm_res.get("sims_enqueued"):
+                        stats["paper_ideas"] = int(pm_res["sims_enqueued"])
+            except Exception:
+                pass
 
         try:
             refilled = await self.profiler.replenish_stage1_if_low()

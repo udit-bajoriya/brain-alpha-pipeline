@@ -241,3 +241,14 @@ CREATE INDEX IF NOT EXISTS idx_critic_episodes_unresolved
     ON critic_episodes (resolved, created_at);
 CREATE INDEX IF NOT EXISTS idx_critic_episodes_lessons
     ON critic_episodes (failure_signature, track, resolved, reward DESC);
+
+CREATE TABLE IF NOT EXISTS mined_papers (
+    paper_key TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    title TEXT NOT NULL,
+    url TEXT,
+    published_date TEXT,
+    abstract_excerpt TEXT,
+    hypotheses_generated INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

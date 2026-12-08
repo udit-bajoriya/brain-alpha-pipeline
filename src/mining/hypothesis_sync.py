@@ -406,6 +406,7 @@ class HypothesisSyncManager:
         s3_q = await self.db.count_queued_simulations(stage=3)
         bps = await self.db.list_blueprints_with_stats(limit=30)
         critic_eps = await self.db.list_recent_critic_episodes(limit=10)
+        mined_papers = await self.db.list_mined_papers(limit=8)
         vault = await self.db.list_staging_vault()
 
         now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -451,6 +452,24 @@ class HypothesisSyncManager:
                 )
         else:
             out.append("_No critic episodes recorded yet._")
+
+        out.extend(["", "### Recently Mined Research Papers"])
+        if mined_papers:
+            out.extend(
+                [
+                    "| Source | Date | Title | Seeds |",
+                    "| :--- | :--- | :--- | :---: |",
+                ]
+            )
+            for mp in mined_papers:
+                title = str(mp.get("title") or "").replace("|", "/").replace("\n", " ")[:90]
+                url = mp.get("url") or ""
+                title_cell = f"[{title}]({url})" if url else title
+                out.append(
+                    f"| `{mp['source']}` | {mp.get('published_date') or '—'} | {title_cell} | {mp.get('hypotheses_generated', 0)} |"
+                )
+        else:
+            out.append("_No papers mined yet._")
 
         out.extend(["", "### Staging Vault Candidates"])
         if vault:

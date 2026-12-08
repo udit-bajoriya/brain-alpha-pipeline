@@ -110,6 +110,11 @@ funnel:
     max_critiques_per_cycle: 2
     max_repairs_per_alpha: 2
     max_queued_stage2: 150
+  paper_miner:
+    enabled: true
+    daily_limit: 3
+    arxiv_per_query: 8
+    openalex_per_query: 6
   stage1_matrix:
     neutralizations_by_region:
       USA: ["SUBINDUSTRY", "STATISTICAL"]

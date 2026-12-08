@@ -1529,6 +1529,49 @@ class Database:
             "avoid_examples": [dict(r) for r in bad_recs],
         }
 
+    async def is_paper_mined(self, paper_key: str) -> bool:
+        async with self.pool.acquire() as conn:
+            val = await conn.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM mined_papers WHERE paper_key = $1)",
+                paper_key,
+            )
+        return bool(val)
+
+    async def record_mined_paper(self, paper: dict[str, Any]) -> None:
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                """
+                INSERT INTO mined_papers (
+                    paper_key, source, title, url, published_date,
+                    abstract_excerpt, hypotheses_generated
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
+                ON CONFLICT (paper_key) DO UPDATE SET
+                    hypotheses_generated = GREATEST(mined_papers.hypotheses_generated, EXCLUDED.hypotheses_generated)
+                """,
+                paper["paper_key"],
+                paper["source"],
+                paper["title"][:400],
+                paper.get("url"),
+                paper.get("published_date"),
+                (paper.get("abstract_excerpt") or "")[:1000],
+                int(paper.get("hypotheses_generated", 0)),
+            )
+
+    async def list_mined_papers(self, limit: int = 12) -> list[dict[str, Any]]:
+        async with self.pool.acquire() as conn:
+            recs = await conn.fetch(
+                """
+                SELECT paper_key, source, title, url, published_date,
+                       hypotheses_generated, created_at
+                FROM mined_papers
+                ORDER BY created_at DESC
+                LIMIT $1
+                """,
+                limit,
+            )
+        return [dict(r) for r in recs]
+
     @staticmethod
     def _decode_sim_row(rec: asyncpg.Record) -> dict[str, Any]:
         d = dict(rec)
