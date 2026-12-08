@@ -159,8 +159,10 @@ class SimulationWorker:
                 )
                 by_progress.setdefault(handle.progress_url, []).append(handle.simulation)
 
-            for progress_url, sims in by_progress.items():
-                await self._poll_group(progress_url, sims, stats)
+            if by_progress:
+                await asyncio.gather(
+                    *(self._poll_group(url, sims, stats) for url, sims in by_progress.items())
+                )
 
         # Phase 2 mining funnel & portfolio gate cycle always runs to advance completions
         funnel_rep, vault_candidates = await self.funnel.run_funnel_cycle()
@@ -193,8 +195,10 @@ class SimulationWorker:
         for sim in polling:
             if sim.get("progress_url"):
                 by_url.setdefault(sim["progress_url"], []).append(sim)
-        for url, sims in by_url.items():
-            await self._poll_group(url, sims, stats)
+        if by_url:
+            await asyncio.gather(
+                *(self._poll_group(url, sims, stats) for url, sims in by_url.items())
+            )
 
     async def _poll_group(
         self,
