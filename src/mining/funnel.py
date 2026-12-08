@@ -733,13 +733,6 @@ class FunnelEngine:
 
     async def evaluate_stage3_survivors(self) -> list[dict[str, Any]]:
         s3_cfg = self.settings.funnel.get("stage3", {})
-        rel_ret = float(s3_cfg.get("relative_plateau_retention", 0.78))
-        reg_floor = float(s3_cfg.get("regular_sharpe_floor", 1.58))
-        pp_floor = float(s3_cfg.get("power_pool_sharpe_floor", 1.00))
-        two_yr_default = float(s3_cfg.get("two_year_ratio_default", 0.70))
-        two_yr_low_corr = float(s3_cfg.get("two_year_ratio_low_corr", 0.55))
-        low_corr_cutoff = float(s3_cfg.get("low_corr_cutoff", 0.25))
-        max_yr_share = float(s3_cfg.get("max_single_year_pnl_share", 0.35))
         min_mult = float(s3_cfg.get("min_theme_multiplier", 1.0))
 
         rows = await self.db.get_unprocessed_completed_simulations(stage=3, limit=100)
@@ -749,75 +742,25 @@ class FunnelEngine:
         for sim in rows:
             sharpe = float(sim.get("sharpe") or 0.0)
             track = sim["track"]
-            floor = pp_floor if track == "POWER_POOL" else reg_floor
             checks = sim.get("is_checks_json") or []
 
-            if sharpe < floor or has_strict_check_failure(checks):
+            # Only filter out <=0 Sharpe or explicit non-theme BRAIN FAIL checks;
+            # live BRAIN /check in PortfolioGate decides final submittability.
+            if sharpe <= 0.0 or has_strict_check_failure(checks):
                 await self.db.mark_funnel_processed(sim["sim_id"])
                 near_misses.append(sim)
                 continue
 
-            # 1. Plateau Rule across Stage 3 sweep family
-            family_root = sim.get("parent_sim_id") or sim["sim_id"]
-            family = await self.db.get_stage3_family_members(family_root)
-            adj_expr_sharpes = [
-                float(m["sharpe"])
-                for m in family
-                if m["sim_id"] != sim["sim_id"]
-                and m["raw_expr"] != sim["raw_expr"]
-                and m.get("sharpe") is not None
-            ]
-            if adj_expr_sharpes and not passes_stage3_plateau(
-                sharpe,
-                adj_expr_sharpes,
-                track=track,
-                relative_retention=rel_ret,
-                regular_floor=reg_floor,
-                power_pool_floor=pp_floor,
-            ):
-                await self.db.mark_funnel_processed(sim["sim_id"])
-                near_misses.append(sim)
-                continue
-
-            # 2. Temporal stability: 2Y Sharpe & <=35% single-year PnL
             region = str(sim["settings_json"]["region"])
             cand_df = self.pnl_store.load_region(region, candidate=True)
             aid = sim.get("brain_alpha_id")
-            yearly_stats = None
-            if aid and aid in cand_df.columns:
-                yearly_stats = compute_calendar_year_pnl_shares(cand_df[aid])
-                if yearly_stats["max_year_share"] > max_yr_share:
-                    await self.db.mark_funnel_processed(
-                        sim["sim_id"], yearly_stats_json=yearly_stats
-                    )
-                    near_misses.append(sim)
-                    continue
+            yearly_stats = (
+                compute_calendar_year_pnl_shares(cand_df[aid])
+                if aid and aid in cand_df.columns
+                else None
+            )
 
-            two_yr = sim.get("two_year_sharpe")
-            if two_yr is not None:
-                # Check against local SC first for relaxed low-corr ratio
-                submitted_sc = [
-                    s["brain_alpha_id"]
-                    for s in await self.db.list_submitted_alphas(region=region, in_sc_pool=True)
-                ]
-                local_sc = (
-                    self.pnl_store.max_local_self_correlation(region, cand_df[aid], submitted_sc)
-                    if aid and aid in cand_df.columns and submitted_sc
-                    else 0.0
-                )
-                req_ratio = (
-                    two_yr_low_corr
-                    if (local_sc is not None and local_sc < low_corr_cutoff)
-                    else two_yr_default
-                )
-                if float(two_yr) < req_ratio * sharpe:
-                    await self.db.mark_funnel_processed(
-                        sim["sim_id"], yearly_stats_json=yearly_stats
-                    )
-                    near_misses.append(sim)
-                    continue
-
-            # 3. Power Pool theme multiplier check: keep missing-theme winners as THEME_HOLD hints
+            # Power Pool theme multiplier check: keep missing-theme winners as THEME_HOLD hints
             if track == "POWER_POOL":
                 themes_payload = sim.get("themes_json") or []
                 has_valid_theme = any(
