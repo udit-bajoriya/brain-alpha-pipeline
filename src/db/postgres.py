@@ -1577,6 +1577,44 @@ class Database:
             )
         return [dict(r) for r in recs]
 
+    async def get_stage3_concept_outcomes(self, track: str) -> dict[str, list[str]]:
+        """Return raw_exprs that already succeeded into Vault or exhausted Stage 3+Critic."""
+        async with self.pool.acquire() as conn:
+            vault_recs = await conn.fetch(
+                """
+                SELECT DISTINCT s.raw_expr
+                FROM staging_vault v
+                JOIN simulations s ON s.sim_id = v.sim_id
+                WHERE v.track = $1 AND v.status IN ('CANDIDATE', 'SUBMITTED')
+                """,
+                track,
+            )
+            exhausted_recs = await conn.fetch(
+                """
+                SELECT s.raw_expr
+                FROM simulations s
+                WHERE s.track = $1
+                  AND s.stage = 3
+                  AND s.status = 'COMPLETED'
+                  AND s.funnel_processed
+                  AND NOT EXISTS (
+                      SELECT 1 FROM staging_vault v
+                      WHERE v.sim_id = s.sim_id
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM critic_episodes ce
+                      WHERE ce.parent_sim_id = s.sim_id AND NOT ce.resolved
+                  )
+                GROUP BY s.raw_expr
+                HAVING COUNT(*) >= 8
+                """,
+                track,
+            )
+        return {
+            "vaulted_exprs": [str(r["raw_expr"]) for r in vault_recs],
+            "exhausted_exprs": [str(r["raw_expr"]) for r in exhausted_recs],
+        }
+
     @staticmethod
     def _decode_sim_row(rec: asyncpg.Record) -> dict[str, Any]:
         d = dict(rec)

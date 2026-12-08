@@ -35,7 +35,7 @@ brain_api:
 
 tracks:
   regular:
-    enabled: true
+    enabled: false
     regions: ["USA", "EUR", "ASI", "GLB"]
     default_universes:
       USA: "TOP3000"
@@ -112,9 +112,11 @@ funnel:
     max_queued_stage2: 150
   paper_miner:
     enabled: true
+    cooldown_minutes: 30
+    batch_limit: 2
     daily_limit: 3
-    arxiv_per_query: 8
-    openalex_per_query: 6
+    arxiv_per_query: 10
+    openalex_per_query: 8
   stage1_matrix:
     neutralizations_by_region:
       USA: ["SUBINDUSTRY", "STATISTICAL"]

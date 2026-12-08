@@ -288,7 +288,9 @@ class BrainProfiler:
 
         for tpl in templates:
             track = tpl["track"]
-            if track == "POWER_POOL" and pp_paused:
+            if track == "REGULAR" and not self.settings.regular.enabled:
+                continue
+            if track == "POWER_POOL" and (not self.settings.power_pool.enabled or pp_paused):
                 continue
             headroom = max_queued_per_track - queued_by_track.get(track, 0)
             if headroom <= 0:
@@ -447,8 +449,11 @@ class BrainProfiler:
         pp_state = await self.db.get_gateway_state("power_pool_track") or {}
         pp_paused = bool(pp_state.get("paused", False))
 
-        low = await self.db.count_queued_simulations(stage=1, track="REGULAR") < min_queued
-        if not pp_paused and not low:
+        low = (
+            self.settings.regular.enabled
+            and await self.db.count_queued_simulations(stage=1, track="REGULAR") < min_queued
+        )
+        if self.settings.power_pool.enabled and not pp_paused and not low:
             low = await self.db.count_queued_simulations(stage=1, track="POWER_POOL") < min_queued
         if not low:
             return 0

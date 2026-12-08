@@ -156,13 +156,28 @@ class SimulationWorker:
         pm_cfg = self.settings.funnel.get("paper_miner", {})
         if self.paper_miner is not None and bool(pm_cfg.get("enabled", True)):
             try:
-                today_str = datetime.now(timezone.utc).date().isoformat()
+                now_dt = datetime.now(timezone.utc)
+                cooldown_sec = max(10, int(pm_cfg.get("cooldown_minutes", 30))) * 60
                 pm_state = await self.db.get_gateway_state("last_paper_mine") or {}
-                if pm_state.get("date") != today_str:
-                    pm_res = await self.paper_miner.mine_papers(auto_sync=True)
+                last_ts = pm_state.get("timestamp")
+                elapsed_ok = True
+                if isinstance(last_ts, str):
+                    try:
+                        elapsed_ok = (now_dt - datetime.fromisoformat(last_ts)).total_seconds() >= cooldown_sec
+                    except ValueError:
+                        elapsed_ok = True
+                if elapsed_ok:
+                    pm_res = await self.paper_miner.mine_papers(
+                        limit=int(pm_cfg.get("batch_limit", 2)),
+                        auto_sync=True,
+                    )
                     await self.db.set_gateway_state(
                         "last_paper_mine",
-                        {"date": today_str, **pm_res},
+                        {
+                            "date": now_dt.date().isoformat(),
+                            "timestamp": now_dt.isoformat(),
+                            **pm_res,
+                        },
                     )
                     if pm_res.get("sims_enqueued"):
                         stats["paper_ideas"] = int(pm_res["sims_enqueued"])

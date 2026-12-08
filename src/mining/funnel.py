@@ -482,18 +482,31 @@ class FunnelEngine:
 
         return selected
 
+    async def _retired_skeletons(self, track: str) -> set[str]:
+        outcomes = await self.db.get_stage3_concept_outcomes(track)
+        return {
+            _expr_skeleton(expr)
+            for expr in (outcomes["vaulted_exprs"] + outcomes["exhausted_exprs"])
+        }
+
     async def run_stage2_generation(self, max_new_children: int = 12) -> int:
         s1_cfg = self.settings.funnel.get("stage1", {})
         min_sharpe = float(s1_cfg.get("min_abs_sharpe", 0.60))
         max_to = float(s1_cfg.get("max_turnover", 0.85))
         pp_paused = bool((await self.db.get_gateway_state("power_pool_track") or {}).get("paused", False))
-        tracks = ["REGULAR"] if pp_paused else ["REGULAR", "POWER_POOL"]
+        tracks: list[str] = []
+        if self.settings.regular.enabled:
+            tracks.append("REGULAR")
+        if self.settings.power_pool.enabled and not pp_paused:
+            tracks.append("POWER_POOL")
 
         enqueued = 0
         for track in tracks:
-            pool = await self.db.get_stage_survivors(
+            retired = await self._retired_skeletons(track)
+            raw_pool = await self.db.get_stage_survivors(
                 [1, 2], track=track, min_sharpe=min_sharpe, max_turnover=max_to, limit=60
             )
+            pool = [s for s in raw_pool if _expr_skeleton(s["raw_expr"]) not in retired]
             parents = await self._select_low_corr_parents(pool, max_parents=8)
             if len(parents) < 2:
                 continue
@@ -550,17 +563,35 @@ class FunnelEngine:
         floor_n = int(s2_cfg.get("ledger_trial_floor", 100))
 
         # Both Stage 1 positive-Sharpe survivors and Stage 2 GA completions can qualify for Stage 3 sweeps
-        s2_rows = await self.db.get_unprocessed_completed_simulations(stage=2, limit=50)
-        s1_promotable = await self.db.get_stage_survivors(
-            [1], track="REGULAR", min_sharpe=0.75, max_turnover=0.85, limit=10
-        )
         pp_paused = bool((await self.db.get_gateway_state("power_pool_track") or {}).get("paused", False))
-        if not pp_paused:
+        allowed_tracks: set[str] = set()
+        if self.settings.regular.enabled:
+            allowed_tracks.add("REGULAR")
+        if self.settings.power_pool.enabled and not pp_paused:
+            allowed_tracks.add("POWER_POOL")
+
+        s2_rows = [
+            r
+            for r in await self.db.get_unprocessed_completed_simulations(stage=2, limit=50)
+            if r["track"] in allowed_tracks
+        ]
+        s1_promotable: list[dict[str, Any]] = []
+        if "REGULAR" in allowed_tracks:
+            s1_promotable.extend(
+                await self.db.get_stage_survivors(
+                    [1], track="REGULAR", min_sharpe=0.75, max_turnover=0.85, limit=10
+                )
+            )
+        if "POWER_POOL" in allowed_tracks:
             s1_promotable.extend(
                 await self.db.get_stage_survivors(
                     [1], track="POWER_POOL", min_sharpe=0.75, max_turnover=0.85, limit=10
                 )
             )
+
+        retired_by_track = {
+            trk: await self._retired_skeletons(trk) for trk in allowed_tracks
+        }
 
         candidates = sorted(
             s2_rows + [r for r in s1_promotable if r["sim_id"] not in {x["sim_id"] for x in s2_rows}],
@@ -582,8 +613,9 @@ class FunnelEngine:
 
             track = sim["track"]
             region = str(sim["settings_json"]["region"])
-            skel_key = (track, _expr_skeleton(sim["raw_expr"]))
-            if skel_key in seen_skeletons:
+            skel = _expr_skeleton(sim["raw_expr"])
+            skel_key = (track, skel)
+            if skel in retired_by_track.get(track, set()) or skel_key in seen_skeletons:
                 if sim["stage"] == 2:
                     await self.db.mark_funnel_processed(sim["sim_id"])
                 continue

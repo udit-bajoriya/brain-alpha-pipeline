@@ -155,20 +155,22 @@ class PaperHypothesisMiner:
         custom_query: str | None = None,
         arxiv_max: int = 8,
         openalex_max: int = 6,
+        offset: int = 0,
     ) -> list[PaperRecord]:
         results: list[PaperRecord] = []
         async with httpx.AsyncClient(timeout=20.0, transport=self.transport) as client:
+            q_idx = (date.today().toordinal() + offset) % len(DEFAULT_RESEARCH_QUERIES)
             arxiv_q = (
                 f'cat:q-fin.* AND "{custom_query}"'
                 if custom_query
-                else DEFAULT_RESEARCH_QUERIES[date.today().toordinal() % len(DEFAULT_RESEARCH_QUERIES)]
+                else DEFAULT_RESEARCH_QUERIES[q_idx]
             )
             try:
                 r_ax = await client.get(
                     _ARXIV_API_URL,
                     params={
                         "search_query": arxiv_q,
-                        "start": 0,
+                        "start": (offset // len(DEFAULT_RESEARCH_QUERIES)) * arxiv_max,
                         "max_results": arxiv_max,
                         "sortBy": "submittedDate",
                         "sortOrder": "descending",
@@ -179,10 +181,8 @@ class PaperHypothesisMiner:
             except Exception:
                 pass
 
-            oa_q = (
-                custom_query
-                or DEFAULT_OPENALEX_QUERIES[date.today().toordinal() % len(DEFAULT_OPENALEX_QUERIES)]
-            )
+            oa_idx = (date.today().toordinal() + offset) % len(DEFAULT_OPENALEX_QUERIES)
+            oa_q = custom_query or DEFAULT_OPENALEX_QUERIES[oa_idx]
             try:
                 r_oa = await client.get(
                     _OPENALEX_API_URL,
@@ -191,6 +191,7 @@ class PaperHypothesisMiner:
                         "filter": "has_abstract:true,from_publication_date:2022-01-01",
                         "sort": "cited_by_count:desc",
                         "per-page": openalex_max,
+                        "page": 1 + (offset // len(DEFAULT_OPENALEX_QUERIES)),
                     },
                 )
                 if r_oa.status_code == 200 and r_oa.content:
@@ -218,22 +219,27 @@ class PaperHypothesisMiner:
         active_themes = await self.db.list_themes(statuses=["VERIFIED_ACTIVE"])
         asi_theme = next((t for t in active_themes if t.get("region") == "ASI"), None)
 
-        targets = [
-            (
-                "POWER_POOL",
-                "ASI",
-                str(asi_theme["universe"]) if asi_theme else "MINVOL1M",
-                int(asi_theme["delay"]) if asi_theme else 1,
-                (asi_theme.get("eligible_datasets") or None) if asi_theme else None,
-            ),
-            (
-                "REGULAR",
-                "USA",
-                self.settings.regular.default_universes.get("USA", "TOP3000"),
-                1,
-                None,
-            ),
-        ]
+        targets: list[tuple[str, str, str, int, Any]] = []
+        if self.settings.power_pool.enabled:
+            targets.append(
+                (
+                    "POWER_POOL",
+                    "ASI",
+                    str(asi_theme["universe"]) if asi_theme else "MINVOL1M",
+                    int(asi_theme["delay"]) if asi_theme else 1,
+                    (asi_theme.get("eligible_datasets") or None) if asi_theme else None,
+                )
+            )
+        if self.settings.regular.enabled:
+            targets.append(
+                (
+                    "REGULAR",
+                    "USA",
+                    self.settings.regular.default_universes.get("USA", "TOP3000"),
+                    1,
+                    None,
+                )
+            )
 
         for track, region, universe, delay, ds_filter in targets:
             rows = await self.db.query_fields(
@@ -315,9 +321,11 @@ class PaperHypothesisMiner:
         for item in raw_ideas[:2]:
             if not isinstance(item, dict):
                 continue
-            track = str(item.get("track") or "REGULAR").upper()
+            track = str(item.get("track") or ("POWER_POOL" if not self.settings.regular.enabled else "REGULAR")).upper()
+            if track == "REGULAR" and not self.settings.regular.enabled:
+                track = "POWER_POOL"
             if track not in ("POWER_POOL", "REGULAR"):
-                track = "REGULAR"
+                track = "POWER_POOL" if not self.settings.regular.enabled else "REGULAR"
             region = str(item.get("region") or ("ASI" if track == "POWER_POOL" else "USA")).upper()
             if (track, region) not in catalog:
                 region = "ASI" if track == "POWER_POOL" else "USA"
@@ -367,8 +375,12 @@ class PaperHypothesisMiner:
         )
         syncer.ensure_file_exists()
 
+        mined_offset = len(await self.db.list_mined_papers(limit=100))
         papers = await self.fetch_papers(
-            custom_query=custom_query, arxiv_max=arxiv_n, openalex_max=openalex_n
+            custom_query=custom_query,
+            arxiv_max=arxiv_n,
+            openalex_max=openalex_n,
+            offset=mined_offset,
         )
         if not papers:
             return {"papers_scanned": 0, "papers_mined": 0, "ideas_appended": 0, "sims_enqueued": 0}

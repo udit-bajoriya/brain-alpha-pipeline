@@ -985,3 +985,106 @@ async def test_paper_miner_fetches_validates_and_seeds_hypothesis_md(tmp_path: P
         assert res2["papers_mined"] == 1
     finally:
         await db.close()
+
+
+@pytest.mark.asyncio
+async def test_concept_retirement_scraps_vaulted_and_exhausted_stage3_concepts(tmp_path: Path) -> None:
+    db_dsn = os.getenv(
+        "POSTGRES_TEST_DSN", "postgresql://uditbajoriya@127.0.0.1:5432/brain_alpha_test"
+    )
+    db = Database(db_dsn)
+    try:
+        await db.connect()
+    except Exception as exc:
+        pytest.skip(f"PostgreSQL test database unavailable: {exc}")
+
+    try:
+        await db.init_schema(PROJECT_ROOT / "sql" / "schema.sql")
+        async with db.pool.acquire() as conn:
+            await conn.execute(
+                "TRUNCATE mined_papers, critic_episodes, staging_vault, simulations, blueprints, submitted_alphas, powerpool_themes, data_fields, datasets, gateway_state RESTART IDENTITY CASCADE"
+            )
+
+        settings = PipelineSettings(
+            project_root=PROJECT_ROOT, data_dir=tmp_path, pnl_dir=tmp_path / "pnl"
+        )
+        pnl_store = PnLStore(tmp_path / "pnl", window_years=4, min_overlap_days=60)
+        validator = FastExprValidator()
+        funnel = FunnelEngine(settings, db, pnl_store, validator)
+
+        base_settings = {
+            "instrumentType": "EQUITY",
+            "region": "ASI",
+            "universe": "MINVOL1M",
+            "delay": 1,
+            "neutralization": "COUNTRY",
+            "decay": 4,
+            "truncation": 0.08,
+        }
+
+        # 1. Vaulted concept -> retired
+        won_expr = "group_rank(ts_corr(close, volume, 20), country)"
+        c_won = canonicalize(won_expr)
+        won_sid = await db.enqueue_simulation(
+            {
+                "track": "POWER_POOL",
+                "stage": 3,
+                "raw_expr": won_expr,
+                "canonical_abs_hash": c_won.canonical_abs_hash,
+                "sign_bit": c_won.sign_bit,
+                "settings_hash": compute_settings_hash(base_settings),
+                "settings_json": base_settings,
+                "op_count_post_wrap": 2,
+                "unique_field_count_post_wrap": 2,
+            }
+        )
+        assert won_sid is not None
+        await db.mark_simulation_completed(
+            won_sid, {"brain_alpha_id": "WON1", "sharpe": 1.80, "fitness": 1.10, "turnover": 0.25}
+        )
+        await db.upsert_staging_vault(
+            {
+                "sim_id": won_sid,
+                "brain_alpha_id": "WON1",
+                "track": "POWER_POOL",
+                "dual_class_flag": "PURE_PP",
+                "status": "CANDIDATE",
+            }
+        )
+
+        # 2. Exhausted dead-end Stage 3 concept (>= 8 completed, 0 Vault, 0 unresolved critic) -> retired
+        dead_expr = "group_neutralize(ts_rank(close, 30), sector)"
+        c_dead = canonicalize(dead_expr)
+        for dec in range(8):
+            s_d = {**base_settings, "decay": dec}
+            sid_d = await db.enqueue_simulation(
+                {
+                    "track": "POWER_POOL",
+                    "stage": 3,
+                    "raw_expr": dead_expr,
+                    "canonical_abs_hash": c_dead.canonical_abs_hash,
+                    "sign_bit": c_dead.sign_bit,
+                    "settings_hash": compute_settings_hash(s_d),
+                    "settings_json": s_d,
+                    "op_count_post_wrap": 2,
+                    "unique_field_count_post_wrap": 1,
+                }
+            )
+            assert sid_d is not None
+            await db.mark_simulation_completed(
+                sid_d, {"brain_alpha_id": f"DEAD{dec}", "sharpe": 0.90, "fitness": 0.30, "turnover": 0.50}
+            )
+            await db.mark_funnel_processed(sid_d)
+
+        outcomes = await db.get_stage3_concept_outcomes("POWER_POOL")
+        assert won_expr in outcomes["vaulted_exprs"]
+        assert dead_expr in outcomes["exhausted_exprs"]
+
+        retired = await funnel._retired_skeletons("POWER_POOL")
+        # Lookback variant of won_expr shares the same skeleton -> also retired!
+        from src.mining.funnel import _expr_skeleton
+
+        assert _expr_skeleton("group_rank(ts_corr(close, volume, 60), country)") in retired
+        assert _expr_skeleton(dead_expr) in retired
+    finally:
+        await db.close()
