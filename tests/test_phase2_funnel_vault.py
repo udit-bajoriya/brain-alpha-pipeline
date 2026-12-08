@@ -815,27 +815,43 @@ async def test_vault_gate_requires_live_brain_submittable_checks(tmp_path: Path)
                     ]
                 }
             },
+            "/alphas/THEME_ONLY": {"classifications": [{"id": "DATA_USAGE:SINGLE_DATA_SET"}]},
+            "/alphas/THEME_ONLY/check": {
+                "is": {
+                    "checks": [
+                        {"name": "LOW_FITNESS", "result": "WARNING"},
+                        {"name": "PURE_POWER_POOL_THEME", "result": "FAIL"},
+                    ]
+                }
+            },
         }
     )
     gate = PortfolioGate(settings, None, pnl_store, auth=bad_auth)  # type: ignore[arg-type]
 
     # Missing POWER_POOL_ELIGIBLE classification at Sharpe 1.03 -> rejected
-    ok_bad_cls, corr_bad_cls = await gate._verify_brain_submittable(
+    st_bad_cls, corr_bad_cls = await gate._verify_brain_submittable(
         "BAD_PP", track="POWER_POOL", sharpe=1.03
     )
-    assert not ok_bad_cls and not corr_bad_cls
+    assert st_bad_cls == "REJECTED" and not corr_bad_cls
 
-    # Any FAIL check -> rejected
-    ok_fail, corr_fail = await gate._verify_brain_submittable(
+    # Non-theme FAIL check -> rejected
+    st_fail, corr_fail = await gate._verify_brain_submittable(
         "FAIL_CHK", track="POWER_POOL", sharpe=1.40
     )
-    assert not ok_fail and not corr_fail
+    assert st_fail == "REJECTED" and not corr_fail
 
-    # Eligible Power Pool + zero FAILs -> accepted
-    ok_good, corr_good = await gate._verify_brain_submittable(
+    # Only PURE_POWER_POOL_THEME failed -> THEME_HOLD so user can submit next month
+    assert not has_strict_check_failure([{"name": "PURE_POWER_POOL_THEME", "result": "FAIL"}])
+    st_theme, corr_theme = await gate._verify_brain_submittable(
+        "THEME_ONLY", track="REGULAR", sharpe=1.91
+    )
+    assert st_theme == "THEME_HOLD" and not corr_theme
+
+    # Eligible Power Pool + zero FAILs -> CANDIDATE
+    st_good, corr_good = await gate._verify_brain_submittable(
         "GOOD_PP", track="POWER_POOL", sharpe=1.20
     )
-    assert ok_good and not corr_good
+    assert st_good == "CANDIDATE" and not corr_good
 
 
 @pytest.mark.asyncio

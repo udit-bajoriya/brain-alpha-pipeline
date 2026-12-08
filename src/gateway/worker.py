@@ -217,6 +217,7 @@ class SimulationWorker:
         if vault_candidates:
             gate_res = await self.portfolio_gate.evaluate_and_promote(vault_candidates)
             stats["vault_promoted"] = gate_res["promoted"]
+            stats["theme_held"] = gate_res.get("theme_held", 0)
             stats["decorrelated"] = gate_res["decorrelated"]
             for sim in vault_candidates:
                 if sim.get("brain_alpha_id"):
@@ -237,6 +238,7 @@ class SimulationWorker:
             or stats.get("user_ideas")
             or stats.get("critic_repairs")
             or stats.get("vault_promoted")
+            or stats.get("theme_held")
             or stats.get("stage1_refilled")
         ):
             try:

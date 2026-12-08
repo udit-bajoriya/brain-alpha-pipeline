@@ -176,11 +176,23 @@ def soft_check_penalty(checks: Sequence[Mapping[str, Any]] | None) -> float:
     return penalty
 
 
+_IGNORE_IN_PREGATE_CHECKS = {
+    "PURE_POWER_POOL_THEME",
+    "MATCHES_THEMES",
+    "REGULAR_SUBMISSION",
+    "POWER_POOL_SUBMISSION",
+}
+
+
 def has_strict_check_failure(checks: Sequence[Mapping[str, Any]] | None) -> bool:
-    """Reject any alpha with any live BRAIN FAIL check (submission button disabled)."""
+    """Reject any alpha with non-theme/non-quota BRAIN FAIL check (submission blocked)."""
     if not checks:
         return False
-    return any(str(chk.get("result") or "").upper() == "FAIL" for chk in checks)
+    return any(
+        str(chk.get("result") or "").upper() == "FAIL"
+        and str(chk.get("name") or "").upper() not in _IGNORE_IN_PREGATE_CHECKS
+        for chk in checks
+    )
 
 
 # ----------------------------------------------------------------------
@@ -773,17 +785,14 @@ class FunnelEngine:
                     near_misses.append(sim)
                     continue
 
-            # 3. Power Pool theme multiplier check (FIX-09: >= 1.0 float-safe)
+            # 3. Power Pool theme multiplier check: keep missing-theme winners as THEME_HOLD hints
             if track == "POWER_POOL":
                 themes_payload = sim.get("themes_json") or []
                 has_valid_theme = any(
                     float(t.get("multiplier", 0.0)) >= min_mult for t in themes_payload
                 )
                 if not has_valid_theme:
-                    await self.db.mark_funnel_processed(
-                        sim["sim_id"], yearly_stats_json=yearly_stats
-                    )
-                    continue
+                    sim = {**sim, "_theme_hold_hint": True}
 
             await self.db.mark_funnel_processed(sim["sim_id"], yearly_stats_json=yearly_stats)
             promoted_to_gate.append(sim)

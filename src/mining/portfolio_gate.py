@@ -49,6 +49,7 @@ class PortfolioGate:
 
     async def evaluate_and_promote(self, survivors: list[dict[str, Any]]) -> dict[str, int]:
         promoted = 0
+        theme_held = 0
         sent_to_decorrelator = 0
         combo_cfg = self.settings.funnel.get("combo_ir", {})
         cost_bps = float(combo_cfg.get("turnover_cost_bps", 10.0))
@@ -78,10 +79,13 @@ class PortfolioGate:
                     sent_to_decorrelator += await self.decorrelator.decorrelate_near_miss(sim)
                 continue
 
-            submittable, corr_failed = await self._verify_brain_submittable(
-                alpha_id, track=track, sharpe=float(sim.get("sharpe") or 0.0)
+            vault_status, corr_failed = await self._verify_brain_submittable(
+                alpha_id,
+                track=track,
+                sharpe=float(sim.get("sharpe") or 0.0),
+                theme_hold_hint=bool(sim.get("_theme_hold_hint", False)),
             )
-            if not submittable:
+            if vault_status == "REJECTED":
                 if corr_failed and self.decorrelator is not None:
                     sent_to_decorrelator += await self.decorrelator.decorrelate_near_miss(sim)
                 continue
@@ -118,13 +122,21 @@ class PortfolioGate:
                     "pc_score": pc_score,
                     "ac_marginal_combo_ir": ac_ir,
                     "rationale_text": None,
+                    "status": vault_status,
                 }
             )
-            promoted += 1
+            if vault_status == "THEME_HOLD":
+                theme_held += 1
+            else:
+                promoted += 1
 
         if promoted > 0:
             await self.db.rerank_staging_vault()
-        return {"promoted": promoted, "decorrelated": sent_to_decorrelator}
+        return {
+            "promoted": promoted,
+            "theme_held": theme_held,
+            "decorrelated": sent_to_decorrelator,
+        }
 
     async def _verify_brain_submittable(
         self,
@@ -132,32 +144,38 @@ class PortfolioGate:
         *,
         track: str,
         sharpe: float,
-    ) -> tuple[bool, bool]:
-        """Verify live BRAIN /check passes without hard FAILs and matches track eligibility."""
+        theme_hold_hint: bool = False,
+    ) -> tuple[str, bool]:
+        """Return ('CANDIDATE' | 'THEME_HOLD' | 'REJECTED', corr_failed) from live BRAIN /check."""
         if not alpha_id or self.auth is None:
-            return True, False
+            return ("THEME_HOLD" if theme_hold_hint else "CANDIDATE"), False
         try:
             alpha_resp = await self.auth.request("GET", f"/alphas/{alpha_id}")
             chk_resp = await self.auth.request_with_202_poll("GET", f"/alphas/{alpha_id}/check")
         except Exception:
-            return False, False
+            return "REJECTED", False
 
         if chk_resp.status_code != 200 or not chk_resp.content:
-            return False, False
+            return "REJECTED", False
 
         checks = (chk_resp.json().get("is") or {}).get("checks") or []
         quota_only = {"REGULAR_SUBMISSION", "POWER_POOL_SUBMISSION"}
+        theme_only = {"PURE_POWER_POOL_THEME", "MATCHES_THEMES"}
         failed_names = {
             str(c.get("name", "")).upper()
             for c in checks
             if str(c.get("result", "")).upper() == "FAIL"
         } - quota_only
-        if failed_names:
+        non_theme_fails = failed_names - theme_only
+        if non_theme_fails:
             corr_failed = any(
-                n in failed_names
+                n in non_theme_fails
                 for n in ("SELF_CORRELATION", "PROD_CORRELATION", "POWER_POOL_CORRELATION")
             )
-            return False, corr_failed
+            return "REJECTED", corr_failed
+
+        if failed_names & theme_only:
+            return "THEME_HOLD", False
 
         if track == "POWER_POOL" and alpha_resp.status_code == 200 and alpha_resp.content:
             cls_ids = {
@@ -169,9 +187,9 @@ class PortfolioGate:
                 (self.settings.funnel.get("stage3") or {}).get("regular_sharpe_floor", 1.58)
             )
             if "POWER_POOL:POWER_POOL_ELIGIBLE" not in cls_ids and sharpe < reg_floor:
-                return False, False
+                return "REJECTED", False
 
-        return True, False
+        return ("THEME_HOLD" if theme_hold_hint else "CANDIDATE"), False
 
     async def _fetch_pc_score(self, alpha_id: str | None) -> float | None:
         if not alpha_id or self.auth is None:

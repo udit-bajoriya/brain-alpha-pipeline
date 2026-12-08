@@ -407,13 +407,14 @@ class HypothesisSyncManager:
         bps = await self.db.list_blueprints_with_stats(limit=30)
         critic_eps = await self.db.list_recent_critic_episodes(limit=10)
         mined_papers = await self.db.list_mined_papers(limit=8)
-        vault = await self.db.list_staging_vault()
+        vault = await self.db.list_staging_vault(status="CANDIDATE")
+        theme_held = await self.db.list_staging_vault(status="THEME_HOLD")
 
         now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         out: list[str] = [
             AUTO_START,
             "## Pipeline Hypotheses, Findings & Learnings *(Auto-Updated)*",
-            f"- **Queue Snapshot:** Stage 1 `QUEUED={s1_q}` | Stage 2 `QUEUED={s2_q}` | Stage 3 `QUEUED={s3_q}` | Staging Vault=`{len(vault)}` *(refreshed: {now_str})*",
+            f"- **Queue Snapshot:** Stage 1 `QUEUED={s1_q}` | Stage 2 `QUEUED={s2_q}` | Stage 3 `QUEUED={s3_q}` | Staging Vault=`{len(vault)}` | Theme-Hold=`{len(theme_held)}` *(refreshed: {now_str})*",
             "",
             "### Active Blueprints & Hypotheses (Top / Recent)",
             "| Track | Region | Family | Hypothesis | Template Expr | Completed | Best Sharpe |",
@@ -480,6 +481,25 @@ class HypothesisSyncManager:
                 )
         else:
             out.append("_No alphas promoted to Staging Vault yet._")
+
+        out.extend(["", "### Theme-Hold Alphas (Ready for Future Themes)"])
+        if theme_held:
+            out.extend(
+                [
+                    "| Alpha ID | Region | Track | Sharpe | Fitness | Turnover | Expression |",
+                    "| :--- | :---: | :--- | :---: | :---: | :---: | :--- |",
+                ]
+            )
+            for item in theme_held[:15]:
+                expr_s = str(item.get("raw_expr") or "").replace("|", "/").replace("`", "'")[:65]
+                sr_s = f"{float(item['sharpe']):.2f}" if item.get("sharpe") is not None else "—"
+                fit_s = f"{float(item['fitness']):.2f}" if item.get("fitness") is not None else "—"
+                to_s = f"{float(item['turnover']):.2f}" if item.get("turnover") is not None else "—"
+                out.append(
+                    f"| **{item.get('brain_alpha_id') or item['sim_id']}** | `{item.get('region') or '—'}` | `{item['track']}` | {sr_s} | {fit_s} | {to_s} | `{expr_s}` |"
+                )
+        else:
+            out.append("_No theme-held alphas yet._")
 
         out.append(AUTO_END)
         new_block = "\n".join(out)

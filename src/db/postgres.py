@@ -815,7 +815,7 @@ class Database:
                     """
                     UPDATE staging_vault
                     SET status = 'SUBMITTED', last_rescored_at = NOW()
-                    WHERE brain_alpha_id = $1 AND status = 'CANDIDATE'
+                    WHERE brain_alpha_id = $1 AND status IN ('CANDIDATE', 'THEME_HOLD')
                     """,
                     alpha["brain_alpha_id"],
                 )
@@ -1033,7 +1033,7 @@ class Database:
                 max_local_sc, pc_score, ac_marginal_combo_ir, rationale_text,
                 vault_rank, status, last_rescored_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'CANDIDATE', NOW())
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
             ON CONFLICT (sim_id) DO UPDATE SET
                 brain_alpha_id = COALESCE(EXCLUDED.brain_alpha_id, staging_vault.brain_alpha_id),
                 dual_class_flag = EXCLUDED.dual_class_flag,
@@ -1043,6 +1043,10 @@ class Database:
                     EXCLUDED.ac_marginal_combo_ir, staging_vault.ac_marginal_combo_ir
                 ),
                 rationale_text = COALESCE(EXCLUDED.rationale_text, staging_vault.rationale_text),
+                status = CASE
+                    WHEN staging_vault.status = 'SUBMITTED' THEN 'SUBMITTED'
+                    ELSE EXCLUDED.status
+                END,
                 last_rescored_at = NOW()
             RETURNING vault_id
         """
@@ -1059,6 +1063,7 @@ class Database:
                 entry.get("ac_marginal_combo_ir"),
                 entry.get("rationale_text"),
                 entry.get("vault_rank"),
+                entry.get("status", "CANDIDATE"),
             )
         assert row is not None
         return row["vault_id"]

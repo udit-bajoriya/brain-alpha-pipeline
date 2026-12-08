@@ -162,7 +162,7 @@ CREATE TABLE IF NOT EXISTS staging_vault (
     rationale_text TEXT,
     vault_rank INTEGER,
     status TEXT NOT NULL DEFAULT 'CANDIDATE' CHECK (
-        status IN ('CANDIDATE', 'SUBMITTED', 'ARCHIVED')
+        status IN ('CANDIDATE', 'THEME_HOLD', 'SUBMITTED', 'ARCHIVED')
     ),
     last_rescored_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -252,3 +252,9 @@ CREATE TABLE IF NOT EXISTS mined_papers (
     hypotheses_generated INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Allow THEME_HOLD status in existing staging_vault tables
+ALTER TABLE staging_vault DROP CONSTRAINT IF EXISTS staging_vault_status_check;
+ALTER TABLE staging_vault
+    ADD CONSTRAINT staging_vault_status_check
+    CHECK (status IN ('CANDIDATE', 'THEME_HOLD', 'SUBMITTED', 'ARCHIVED'));
