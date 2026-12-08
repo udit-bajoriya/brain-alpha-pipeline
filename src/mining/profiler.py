@@ -245,8 +245,20 @@ class BrainProfiler:
         self,
         *,
         blueprints_path: Path | None = None,
-        max_per_blueprint: int = 30,
+        max_per_blueprint: int | None = None,
     ) -> dict[str, int]:
+        s1_cfg = self.settings.funnel.get("stage1", {})
+        per_bp_limit = (
+            int(max_per_blueprint)
+            if max_per_blueprint is not None
+            else int(s1_cfg.get("max_per_blueprint", 9))
+        )
+        max_queued_per_track = int(s1_cfg.get("max_queued_per_track", 60))
+        queued_by_track = {
+            "REGULAR": await self.db.count_queued_simulations(stage=1, track="REGULAR"),
+            "POWER_POOL": await self.db.count_queued_simulations(stage=1, track="POWER_POOL"),
+        }
+
         path = blueprints_path or (self.settings.project_root / "config" / "starter_blueprints.json")
         templates = json.loads(path.read_text(encoding="utf-8"))
         bandit = BanditEngine(self.settings, self.db, self.pnl_store)
@@ -276,6 +288,9 @@ class BrainProfiler:
         for tpl in templates:
             track = tpl["track"]
             if track == "POWER_POOL" and pp_paused:
+                continue
+            headroom = max_queued_per_track - queued_by_track.get(track, 0)
+            if headroom <= 0:
                 continue
 
             target_themes = active_themes if (track == "POWER_POOL" and active_themes) else [None]
@@ -378,9 +393,11 @@ class BrainProfiler:
                     universes=s1_univs,
                     decay=tpl.get("decay"),
                     truncation=tpl.get("truncation"),
-                    max_candidates=max_per_blueprint,
+                    max_candidates=min(per_bp_limit, max_queued_per_track - queued_by_track.get(track, 0)),
                 )
                 for cand in cands:
+                    if queued_by_track.get(track, 0) >= max_queued_per_track:
+                        break
                     sim_id = await self.db.enqueue_simulation(
                         {
                             "blueprint_id": cand.blueprint_id,
@@ -398,5 +415,6 @@ class BrainProfiler:
                     )
                     if sim_id is not None:
                         enqueued_sims += 1
+                        queued_by_track[track] = queued_by_track.get(track, 0) + 1
 
         return {"blueprints": inserted_bps, "enqueued_simulations": enqueued_sims}

@@ -333,3 +333,83 @@ async def test_stage3_sweeps_respect_region_neutralizations_and_universes(tmp_pa
         assert {"TOP3000", "TOP2000", "TOP1000", "TOP500", "TOPSP500"}.issubset(usa_univs)
     finally:
         await db.close()
+
+
+@pytest.mark.asyncio
+async def test_simultaneous_multistage_claim_and_queued_count() -> None:
+    db_dsn = os.getenv(
+        "POSTGRES_TEST_DSN", "postgresql://uditbajoriya@127.0.0.1:5432/brain_alpha_test"
+    )
+    db = Database(db_dsn)
+    try:
+        await db.connect()
+    except Exception as exc:
+        pytest.skip(f"PostgreSQL test database unavailable: {exc}")
+
+    try:
+        await db.init_schema(PROJECT_ROOT / "sql" / "schema.sql")
+        async with db.pool.acquire() as conn:
+            await conn.execute(
+                "TRUNCATE staging_vault, simulations, blueprints, submitted_alphas, powerpool_themes, data_fields, datasets, gateway_state RESTART IDENTITY CASCADE"
+            )
+
+        base_settings = {
+            "instrumentType": "EQUITY",
+            "region": "USA",
+            "universe": "TOP3000",
+            "delay": 1,
+            "neutralization": "SUBINDUSTRY",
+            "decay": 4,
+            "truncation": 0.08,
+        }
+        sh = compute_settings_hash(base_settings)
+
+        # Enqueue 12 POWER_POOL Stage 1, 5 REGULAR Stage 2, 5 REGULAR Stage 3
+        for idx in range(12):
+            expr = f"ts_rank(close, {10 + idx})"
+            c = canonicalize(expr)
+            await db.enqueue_simulation(
+                {
+                    "track": "POWER_POOL",
+                    "stage": 1,
+                    "raw_expr": expr,
+                    "canonical_abs_hash": c.canonical_abs_hash,
+                    "sign_bit": c.sign_bit,
+                    "settings_hash": sh,
+                    "settings_json": base_settings,
+                    "op_count_post_wrap": 1,
+                    "unique_field_count_post_wrap": 1,
+                }
+            )
+        for stg in (2, 3):
+            for idx in range(5):
+                expr = f"ts_zscore(volume, {20 + stg * 10 + idx})"
+                c = canonicalize(expr)
+                await db.enqueue_simulation(
+                    {
+                        "track": "REGULAR",
+                        "stage": stg,
+                        "raw_expr": expr,
+                        "canonical_abs_hash": c.canonical_abs_hash,
+                        "sign_bit": c.sign_bit,
+                        "settings_hash": sh,
+                        "settings_json": base_settings,
+                        "op_count_post_wrap": 1,
+                        "unique_field_count_post_wrap": 1,
+                    }
+                )
+
+        assert await db.count_queued_simulations(stage=1, track="POWER_POOL") == 12
+        assert await db.count_queued_simulations(stage=2, track="REGULAR") == 5
+        assert await db.count_queued_simulations(stage=3, track="REGULAR") == 5
+
+        claimed = await db.claim_queued_simulations(limit=10, allowed_tracks=["REGULAR", "POWER_POOL"])
+        assert len(claimed) == 10
+        by_stage = {1: 0, 2: 0, 3: 0}
+        for row in claimed:
+            by_stage[int(row["stage"])] += 1
+
+        # 30% of 10 -> 3 Stage 3, 3 Stage 2, remaining 4 Stage 1 claimed simultaneously
+        assert by_stage == {3: 3, 2: 3, 1: 4}
+    finally:
+        await db.close()

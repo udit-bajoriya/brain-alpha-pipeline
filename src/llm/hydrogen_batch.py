@@ -239,7 +239,7 @@ class HydrogenBatchClient:
     async def generate_and_apply_daily_batch(
         self,
         *,
-        max_per_blueprint: int = 15,
+        max_per_blueprint: int | None = None,
     ) -> HydrogenBatchSummary:
         usage = await self._get_daily_usage()
         if usage["tokens_used"] >= self.daily_token_budget:
@@ -283,6 +283,19 @@ class HydrogenBatchClient:
 
         expander = BlueprintExpander(self.validator, self.settings.simulation_defaults)
         pp_paused = bool((await self.db.get_gateway_state("power_pool_track") or {}).get("paused", False))
+        s1_cfg = self.settings.funnel.get("stage1", {})
+        per_bp_limit = (
+            int(max_per_blueprint)
+            if max_per_blueprint is not None
+            else int(s1_cfg.get("max_per_blueprint", 9))
+        )
+        max_queued_per_track = int(s1_cfg.get("max_queued_per_track", 60))
+        queued_by_track = {
+            "REGULAR": await self.db.count_queued_simulations(stage=1, track="REGULAR"),
+            "POWER_POOL": await self.db.count_queued_simulations(stage=1, track="POWER_POOL"),
+        }
+        s1_matrix = self.settings.funnel.get("stage1_matrix", {})
+        themes_by_id = {t["theme_id"]: t for t in active_themes}
 
         bps_added = 0
         sims_enqueued = 0
@@ -291,6 +304,9 @@ class HydrogenBatchClient:
                 continue
             bp_id = await self.db.insert_blueprint(bp.model_dump())
             bps_added += 1
+            headroom = max_queued_per_track - queued_by_track.get(bp.track, 0)
+            if headroom <= 0:
+                continue
 
             fields_by_slot: dict[str, list[dict[str, Any]]] = {}
             missing_slot = False
@@ -315,6 +331,18 @@ class HydrogenBatchClient:
             if missing_slot:
                 continue
 
+            region = bp.region.upper()
+            req_n = (themes_by_id.get(bp.theme_id) or {}).get("required_neutralization") if bp.theme_id else None
+            s1_neuts = (
+                [str(req_n)]
+                if req_n
+                else list(
+                    (s1_matrix.get("neutralizations_by_region") or {}).get(region, ["SUBINDUSTRY"])
+                )
+            )
+            s1_univs = list(
+                (s1_matrix.get("universes_by_region") or {}).get(region, [bp.universe])
+            )
             cands = expander.expand_blueprint(
                 blueprint_id=bp_id,
                 track=bp.track,
@@ -325,9 +353,13 @@ class HydrogenBatchClient:
                 slots=bp.slots,
                 fields_by_slot=fields_by_slot,
                 theme_id=bp.theme_id,
-                max_candidates=max_per_blueprint,
+                neutralizations=s1_neuts,
+                universes=s1_univs,
+                max_candidates=min(per_bp_limit, headroom),
             )
             for c in cands:
+                if queued_by_track.get(c.track, 0) >= max_queued_per_track:
+                    break
                 sid = await self.db.enqueue_simulation(
                     {
                         "blueprint_id": c.blueprint_id,
@@ -345,6 +377,7 @@ class HydrogenBatchClient:
                 )
                 if sid is not None:
                     sims_enqueued += 1
+                    queued_by_track[c.track] = queued_by_track.get(c.track, 0) + 1
 
         nm_by_id = {str(s["sim_id"]): s for s in near_misses}
         dec_enqueued = 0

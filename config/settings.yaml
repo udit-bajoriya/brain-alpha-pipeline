@@ -76,6 +76,8 @@ funnel:
     max_turnover: 0.85
     min_coverage: 0.75
     wait_for_sign_flip_before_stage2: true
+    max_per_blueprint: 9
+    max_queued_per_track: 60
   stage2:
     annualization_factor: 252
     dsr_unit: "daily"
@@ -108,7 +110,7 @@ funnel:
       GLB: ["COUNTRY", "SUBINDUSTRY", "STATISTICAL"]
     universes_by_region:
       USA: ["TOP3000"]
-      ASI: ["MINVOL1M", "MINVOL10M"]
+      ASI: ["MINVOL1M"]
       EUR: ["TOP2500"]
       GLB: ["TOP3000"]
   combo_ir:

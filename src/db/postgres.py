@@ -368,17 +368,39 @@ class Database:
             )
         return row["sim_id"] if row else None
 
+    async def count_queued_simulations(
+        self, *, stage: int | None = None, track: str | None = None
+    ) -> int:
+        conds = ["status = 'QUEUED'"]
+        params: list[Any] = []
+        if stage is not None:
+            params.append(int(stage))
+            conds.append(f"stage = ${len(params)}")
+        if track is not None:
+            params.append(track)
+            conds.append(f"track = ${len(params)}")
+        sql = f"SELECT COUNT(*) AS cnt FROM simulations WHERE {' AND '.join(conds)}"
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(sql, *params)
+        return int(row["cnt"]) if row else 0
+
     async def claim_queued_simulations(
         self, limit: int, allowed_tracks: list[str] | None = None
     ) -> list[dict[str, Any]]:
+        if limit <= 0:
+            return []
         tracks = allowed_tracks or ["REGULAR", "POWER_POOL"]
-        query = """
+        s3_cap = max(1, (limit * 30) // 100) if limit >= 3 else 1
+        s2_cap = max(1, (limit * 30) // 100) if limit >= 3 else 1
+
+        claim_stage_sql = """
             WITH picked AS (
                 SELECT sim_id
                 FROM simulations
                 WHERE status = 'QUEUED'
                   AND track = ANY($2::text[])
-                ORDER BY CASE WHEN track = 'POWER_POOL' THEN 0 ELSE 1 END, stage DESC, created_at ASC
+                  AND stage = $3
+                ORDER BY CASE WHEN track = 'POWER_POOL' THEN 0 ELSE 1 END, created_at ASC
                 LIMIT $1
                 FOR UPDATE SKIP LOCKED
             )
@@ -390,9 +412,44 @@ class Database:
             WHERE s.sim_id = picked.sim_id
             RETURNING s.*
         """
+        backfill_sql = """
+            WITH picked AS (
+                SELECT sim_id
+                FROM simulations
+                WHERE status = 'QUEUED'
+                  AND track = ANY($2::text[])
+                ORDER BY stage DESC, CASE WHEN track = 'POWER_POOL' THEN 0 ELSE 1 END, created_at ASC
+                LIMIT $1
+                FOR UPDATE SKIP LOCKED
+            )
+            UPDATE simulations s
+            SET status = 'IN_FLIGHT',
+                attempt_count = s.attempt_count + 1,
+                updated_at = NOW()
+            FROM picked
+            WHERE s.sim_id = picked.sim_id
+            RETURNING s.*
+        """
+        claimed: list[Any] = []
         async with self.pool.acquire() as conn:
-            recs = await conn.fetch(query, limit, tracks)
-        return [self._decode_sim_row(r) for r in recs]
+            async with conn.transaction():
+                for stg, cap in ((3, s3_cap), (2, s2_cap)):
+                    rem = limit - len(claimed)
+                    if rem <= 0:
+                        break
+                    recs = await conn.fetch(claim_stage_sql, min(cap, rem), tracks, stg)
+                    claimed.extend(recs)
+
+                rem = limit - len(claimed)
+                if rem > 0:
+                    recs = await conn.fetch(claim_stage_sql, rem, tracks, 1)
+                    claimed.extend(recs)
+
+                rem = limit - len(claimed)
+                if rem > 0:
+                    recs = await conn.fetch(backfill_sql, rem, tracks)
+                    claimed.extend(recs)
+        return [self._decode_sim_row(r) for r in claimed]
 
     async def list_simulations_by_status(self, statuses: list[str]) -> list[dict[str, Any]]:
         async with self.pool.acquire() as conn:

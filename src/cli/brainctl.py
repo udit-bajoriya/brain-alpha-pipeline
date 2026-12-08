@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Optional
 
 import typer
@@ -168,7 +169,10 @@ def sync_alphas(limit: int = typer.Option(200)) -> None:
 
 
 @app.command("seed-blueprints")
-def seed_blueprints(max_per_blueprint: int = typer.Option(30)) -> None:
+def seed_blueprints(
+    max_per_blueprint: Optional[int] = typer.Option(None),
+    blueprints: Optional[Path] = typer.Option(None),
+) -> None:
     """Expand deterministic Phase 1 starter blueprints and enqueue simulations."""
     async def _run() -> None:
         settings = get_settings()
@@ -178,7 +182,8 @@ def seed_blueprints(max_per_blueprint: int = typer.Option(30)) -> None:
         try:
             profiler = BrainProfiler(settings, db, pnl_store, auth)
             res = await profiler.seed_starter_blueprints_and_enqueue(
-                max_per_blueprint=max_per_blueprint
+                blueprints_path=blueprints,
+                max_per_blueprint=max_per_blueprint,
             )
             console.print(f"[green]Seeded blueprints & enqueued sims: {res}[/green]")
         finally:
