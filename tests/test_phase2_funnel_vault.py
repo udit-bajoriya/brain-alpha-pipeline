@@ -28,6 +28,7 @@ from src.mining.funnel import (
     mutate_single_dimension,
     passes_stage3_plateau,
 )
+from src.mining.hypothesis_sync import AUTO_END, AUTO_START, HypothesisSyncManager
 from src.mining.portfolio_gate import PortfolioGate
 
 
@@ -655,5 +656,105 @@ async def test_idempotent_canonicalizer_stage3_round_robin_and_20pct_stage1_rese
         assert by_stage == {1: 8, 2: 6, 3: 6}
         # Stage 3 round-robin pulls BOTH distinct expressions instead of 6 copies of Alpha A
         assert set(s3_exprs) == {"ts_delta(returns, 5)", "ts_delta(open, 10)"}
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_hypothesis_md_bidirectional_sync(tmp_path: Path) -> None:
+    db_dsn = os.getenv(
+        "POSTGRES_TEST_DSN", "postgresql://uditbajoriya@127.0.0.1:5432/brain_alpha_test"
+    )
+    db = Database(db_dsn)
+    try:
+        await db.connect()
+    except Exception as exc:
+        pytest.skip(f"PostgreSQL test database unavailable: {exc}")
+
+    class _FakeHypothesisOllama:
+        repair_temperature = 0.2
+
+        async def chat(self, prompt: str, **_kwargs: object) -> dict[str, object]:
+            assert "User hypothesis:" in prompt
+            return {
+                "message": {
+                    "content": json.dumps(
+                        {
+                            "template_family": "news_vol_spike_rev",
+                            "template_expr": "rank(ts_zscore({f1}, {d1}))",
+                            "hypothesis": "News spike z-score predicts short-term reversal",
+                            "slots": {"f1": {"types": ["MATRIX"]}, "d1": [10, 20]},
+                        }
+                    )
+                }
+            }
+
+    try:
+        await db.init_schema(PROJECT_ROOT / "sql" / "schema.sql")
+        async with db.pool.acquire() as conn:
+            await conn.execute(
+                "TRUNCATE critic_episodes, staging_vault, simulations, blueprints, submitted_alphas, powerpool_themes, data_fields, datasets, gateway_state RESTART IDENTITY CASCADE"
+            )
+
+        await db.upsert_data_fields(
+            [
+                {
+                    "field_id": "news_sentiment",
+                    "dataset_id": "news85",
+                    "region": "ASI",
+                    "delay": 1,
+                    "universe": "MINVOL1M",
+                    "field_type": "MATRIX",
+                    "coverage": 0.95,
+                    "user_count": 50,
+                },
+                {
+                    "field_id": "fnd6_ebit",
+                    "dataset_id": "fundamental6",
+                    "region": "USA",
+                    "delay": 1,
+                    "universe": "TOP3000",
+                    "field_type": "MATRIX",
+                    "coverage": 0.95,
+                    "user_count": 50,
+                },
+            ]
+        )
+
+        hyp_path = tmp_path / "hypothesis.md"
+        hyp_path.write_text(
+            "# My Research Notes\n"
+            "Keep this note untouched.\n\n"
+            "- [ ] [POWER_POOL | ASI] group_rank(ts_ir({f1}, {d1}), country) :: ASI sentiment IR\n"
+            "- [ ] [REGULAR | USA] Test if 20-day news surprise z-score mean reverts\n\n"
+            f"{AUTO_START}\nold placeholder\n{AUTO_END}\n",
+            encoding="utf-8",
+        )
+
+        settings = get_settings()
+        validator = FastExprValidator()
+        syncer = HypothesisSyncManager(
+            settings,
+            db,
+            validator,
+            ollama=_FakeHypothesisOllama(),  # type: ignore[arg-type]
+            hypothesis_path=hyp_path,
+        )
+        res = await syncer.sync(refresh_summary=True)
+        assert res["user_sims_enqueued"] > 0
+        assert res["summary_updated"] is True
+
+        updated = hyp_path.read_text(encoding="utf-8")
+        assert "Keep this note untouched." in updated
+        assert "- [ ]" not in updated.split(AUTO_START, 1)[0]
+        assert "- [x] [POWER_POOL | ASI]" in updated
+        assert "- [x] [REGULAR | USA]" in updated
+        assert "Active Blueprints & Hypotheses" in updated
+        assert "user_asi_sentiment_ir" in updated or "user_news_vol_spike_rev" in updated
+
+        bps = await db.list_blueprints()
+        assert len(bps) == 2
+        queued = await db.list_simulations_by_status(["QUEUED"])
+        assert len(queued) == res["user_sims_enqueued"]
     finally:
         await db.close()

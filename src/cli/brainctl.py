@@ -25,6 +25,7 @@ from src.llm.hydrogen_batch import HydrogenBatchClient
 from src.llm.ollama_client import OllamaClient
 from src.mining.decorrelator import Decorrelator
 from src.mining.funnel import FunnelEngine
+from src.mining.hypothesis_sync import HypothesisSyncManager
 from src.mining.portfolio_gate import PortfolioGate, rescore_staging_vault
 from src.mining.profiler import BrainProfiler
 from src.mining.theme_sync import ThemeSyncManager
@@ -385,6 +386,35 @@ def hydrogen_batch(
                 max_per_blueprint=max_per_blueprint
             )
             console.print(f"[green]Hydrogen Batch Summary: {summary}[/green]")
+        finally:
+            await ollama.close()
+            await db.close()
+
+    asyncio.run(_run())
+
+
+@app.command("sync-hypotheses")
+def sync_hypotheses() -> None:
+    """Ingest pending `- [ ]` ideas from hypothesis.md and refresh live findings."""
+    async def _run() -> None:
+        settings = get_settings()
+        db = await _open_db()
+        validator = FastExprValidator(
+            max_ops_post_wrap=settings.power_pool.max_ops_post_wrap,
+            stage1_max_ops_raw=settings.power_pool.stage1_max_ops_raw,
+            stage1_max_ops_with_sign_absorption=settings.power_pool.stage1_max_ops_with_sign_absorption,
+            max_unique_fields=settings.power_pool.max_unique_fields,
+        )
+        ollama = OllamaClient(
+            base_url=settings.llm.ollama_url,
+            model=settings.llm.model_alias,
+            num_ctx=settings.llm.num_ctx,
+            think=settings.llm.think,
+        )
+        syncer = HypothesisSyncManager(settings, db, validator, ollama=ollama)
+        try:
+            res = await syncer.sync(refresh_summary=True)
+            console.print(f"[green]hypothesis.md synced: {res}[/green]")
         finally:
             await ollama.close()
             await db.close()

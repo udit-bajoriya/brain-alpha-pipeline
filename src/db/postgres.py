@@ -356,6 +356,46 @@ class Database:
             out.append(d)
         return out
 
+    async def list_blueprints_with_stats(self, limit: int = 50) -> list[dict[str, Any]]:
+        query = """
+            SELECT b.blueprint_id, b.track, b.template_family, b.template_expr,
+                   b.hypothesis, b.region, b.universe, b.delay, b.dataset_ids,
+                   b.created_at,
+                   COUNT(s.sim_id)::int AS total_sims,
+                   COUNT(s.sim_id) FILTER (WHERE s.status = 'COMPLETED')::int AS completed_sims,
+                   MAX(s.sharpe) FILTER (WHERE s.status = 'COMPLETED') AS best_sharpe
+            FROM blueprints b
+            LEFT JOIN simulations s ON s.blueprint_id = b.blueprint_id
+            GROUP BY b.blueprint_id
+            ORDER BY MAX(s.sharpe) DESC NULLS LAST, b.created_at DESC
+            LIMIT $1
+        """
+        async with self.pool.acquire() as conn:
+            recs = await conn.fetch(query, limit)
+        out: list[dict[str, Any]] = []
+        for r in recs:
+            d = dict(r)
+            if isinstance(d.get("dataset_ids"), str):
+                d["dataset_ids"] = json.loads(d["dataset_ids"])
+            out.append(d)
+        return out
+
+    async def list_recent_critic_episodes(self, limit: int = 10) -> list[dict[str, Any]]:
+        async with self.pool.acquire() as conn:
+            recs = await conn.fetch(
+                """
+                SELECT track, region, failure_signature, strategy_tag, diagnosis,
+                       parent_expr, child_expr, parent_sharpe, child_sharpe,
+                       parent_fitness, child_fitness, parent_turnover, child_turnover,
+                       reward, resolved, created_at
+                FROM critic_episodes
+                ORDER BY created_at DESC
+                LIMIT $1
+                """,
+                limit,
+            )
+        return [dict(r) for r in recs]
+
     async def enqueue_simulation(self, sim: dict[str, Any]) -> UUID | None:
         query = """
             INSERT INTO simulations (

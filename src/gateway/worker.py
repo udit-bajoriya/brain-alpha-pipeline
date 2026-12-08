@@ -18,6 +18,7 @@ from src.learning.telemetry import TelemetryLogger
 from src.llm.ollama_client import OllamaClient
 from src.mining.decorrelator import Decorrelator
 from src.mining.funnel import FunnelEngine
+from src.mining.hypothesis_sync import HypothesisSyncManager
 from src.mining.portfolio_gate import PortfolioGate
 from src.mining.profiler import BrainProfiler
 
@@ -94,6 +95,7 @@ class SimulationWorker:
         bandit: BanditEngine | None = None,
         telemetry: TelemetryLogger | None = None,
         profiler: BrainProfiler | None = None,
+        hypothesis_sync: HypothesisSyncManager | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
@@ -112,6 +114,10 @@ class SimulationWorker:
         self.bandit = bandit or BanditEngine(settings, db, pnl_store)
         self.telemetry = telemetry or TelemetryLogger(settings.telemetry_dir)
         self.profiler = profiler or BrainProfiler(settings, db, pnl_store, auth)
+        self.hypothesis_sync = hypothesis_sync or HypothesisSyncManager(
+            settings, db, validator, ollama=ollama
+        )
+        self._cycle_count = 0
 
     async def allowed_tracks(self) -> list[str]:
         tracks = []
@@ -134,6 +140,13 @@ class SimulationWorker:
 
         # Resume any previously POLLING simulations first
         await self._poll_outstanding(stats)
+
+        try:
+            user_ideas = await self.hypothesis_sync.ingest_user_ideas()
+            if user_ideas:
+                stats["user_ideas"] = user_ideas
+        except Exception:
+            pass
 
         try:
             refilled = await self.profiler.replenish_stage1_if_low()
@@ -196,6 +209,19 @@ class SimulationWorker:
                     )
 
         stats["bandit_updates"] = await self.bandit.update_completed_episodes(limit=20)
+        self._cycle_count += 1
+        if (
+            self._cycle_count == 1
+            or self._cycle_count % 5 == 0
+            or stats.get("user_ideas")
+            or stats.get("critic_repairs")
+            or stats.get("vault_promoted")
+            or stats.get("stage1_refilled")
+        ):
+            try:
+                await self.hypothesis_sync.refresh_auto_summary()
+            except Exception:
+                pass
         return stats
 
     async def _poll_outstanding(self, stats: dict[str, int]) -> None:

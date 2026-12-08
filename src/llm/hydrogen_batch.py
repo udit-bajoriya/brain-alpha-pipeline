@@ -18,6 +18,7 @@ from src.ast_engine.validator import FastExprValidator
 from src.config import PipelineSettings
 from src.db.postgres import Database
 from src.llm.ollama_client import OllamaClient
+from src.mining.hypothesis_sync import HypothesisSyncManager
 
 
 class HydrogenBlueprintSpec(BaseModel):
@@ -419,6 +420,13 @@ class HydrogenBatchClient:
                 rat_updated += 1
             except Exception:
                 continue
+
+        try:
+            await HypothesisSyncManager(
+                self.settings, self.db, self.validator, ollama=self.ollama
+            ).sync()
+        except Exception:
+            pass
 
         return HydrogenBatchSummary(
             provider=provider,
