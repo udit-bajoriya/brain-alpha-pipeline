@@ -67,6 +67,8 @@ class BlueprintExpander:
         fields_by_slot: Mapping[str, Sequence[Mapping[str, Any]]],
         theme_id: str | None = None,
         neutralization: str | None = None,
+        neutralizations: Sequence[str] | None = None,
+        universes: Sequence[str] | None = None,
         decay: int | None = None,
         truncation: float | None = None,
         max_candidates: int = 50,
@@ -89,34 +91,42 @@ class BlueprintExpander:
                     choices.append((token, {str(fm["field_id"]): ftype}))
                 slot_choices.append(choices)
 
-        settings_json = {
-            "instrumentType": self.simulation_defaults.get("instrumentType", "EQUITY"),
-            "region": region,
-            "universe": universe,
-            "delay": int(delay),
-            "neutralization": neutralization
-            or self.simulation_defaults.get("neutralization", "SUBINDUSTRY"),
-            "decay": int(decay if decay is not None else self.simulation_defaults.get("decay", 4)),
-            "truncation": float(
-                truncation
-                if truncation is not None
-                else self.simulation_defaults.get("truncation", 0.08)
-            ),
-            "pasteurization": self.simulation_defaults.get("pasteurization", "ON"),
-            "nanHandling": self.simulation_defaults.get("nanHandling", "ON"),
-            "unitHandling": self.simulation_defaults.get("unitHandling", "VERIFY"),
-            "maxTrade": self.simulation_defaults.get("maxTrade", "OFF"),
-            "language": self.simulation_defaults.get("language", "FASTEXPR"),
-            "visualization": bool(self.simulation_defaults.get("visualization", False)),
-        }
-        settings_hash = compute_settings_hash(settings_json)
+        neut_list = list(
+            dict.fromkeys(
+                neutralizations
+                or [neutralization or self.simulation_defaults.get("neutralization", "SUBINDUSTRY")]
+            )
+        )
+        univ_list = list(dict.fromkeys(universes or [universe]))
 
         results: list[ExpandedCandidate] = []
-        seen_hashes: set[tuple[str, int]] = set()
+        seen_hashes: set[tuple[str, int, str]] = set()
+        settings_combos: list[tuple[str, dict[str, Any]]] = []
+
+        for univ_val in univ_list:
+            for neut_val in neut_list:
+                settings_json = {
+                    "instrumentType": self.simulation_defaults.get("instrumentType", "EQUITY"),
+                    "region": region,
+                    "universe": univ_val,
+                    "delay": int(delay),
+                    "neutralization": neut_val,
+                    "decay": int(decay if decay is not None else self.simulation_defaults.get("decay", 4)),
+                    "truncation": float(
+                        truncation
+                        if truncation is not None
+                        else self.simulation_defaults.get("truncation", 0.08)
+                    ),
+                    "pasteurization": self.simulation_defaults.get("pasteurization", "ON"),
+                    "nanHandling": self.simulation_defaults.get("nanHandling", "ON"),
+                    "unitHandling": self.simulation_defaults.get("unitHandling", "VERIFY"),
+                    "maxTrade": self.simulation_defaults.get("maxTrade", "OFF"),
+                    "language": self.simulation_defaults.get("language", "FASTEXPR"),
+                    "visualization": bool(self.simulation_defaults.get("visualization", False)),
+                }
+                settings_combos.append((compute_settings_hash(settings_json), settings_json))
 
         for combo in itertools.product(*slot_choices):
-            if len(results) >= max_candidates:
-                break
             mapping: dict[str, str] = {}
             field_types: dict[str, str] = {}
             for sname, (rendered_val, ftypes) in zip(slot_names, combo):
@@ -138,24 +148,27 @@ class BlueprintExpander:
                 continue
 
             canon = canonicalize(raw_expr)
-            dedup_key = (canon.canonical_abs_hash, canon.sign_bit)
-            if dedup_key in seen_hashes:
-                continue
-            seen_hashes.add(dedup_key)
+            for settings_hash, settings_json in settings_combos:
+                if len(results) >= max_candidates:
+                    return results
+                dedup_key = (canon.canonical_abs_hash, canon.sign_bit, settings_hash)
+                if dedup_key in seen_hashes:
+                    continue
+                seen_hashes.add(dedup_key)
 
-            results.append(
-                ExpandedCandidate(
-                    blueprint_id=blueprint_id,
-                    track=track,
-                    stage=1,
-                    theme_id=theme_id,
-                    raw_expr=raw_expr,
-                    canonical_abs_hash=canon.canonical_abs_hash,
-                    sign_bit=canon.sign_bit,
-                    settings_hash=settings_hash,
-                    settings_json=settings_json,
-                    op_count_post_wrap=report.op_count_post_wrap,
-                    unique_field_count_post_wrap=report.unique_field_count_post_wrap,
+                results.append(
+                    ExpandedCandidate(
+                        blueprint_id=blueprint_id,
+                        track=track,
+                        stage=1,
+                        theme_id=theme_id,
+                        raw_expr=raw_expr,
+                        canonical_abs_hash=canon.canonical_abs_hash,
+                        sign_bit=canon.sign_bit,
+                        settings_hash=settings_hash,
+                        settings_json=settings_json,
+                        op_count_post_wrap=report.op_count_post_wrap,
+                        unique_field_count_post_wrap=report.unique_field_count_post_wrap,
+                    )
                 )
-            )
         return results

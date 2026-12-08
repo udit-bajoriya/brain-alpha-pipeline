@@ -13,8 +13,9 @@ import pandas as pd
 import pytest
 
 from src.ast_engine.canonicalizer import canonicalize, compute_settings_hash
+from src.ast_engine.expander import BlueprintExpander
 from src.ast_engine.validator import FastExprValidator
-from src.config import PipelineSettings, PROJECT_ROOT
+from src.config import PipelineSettings, PROJECT_ROOT, get_settings
 from src.db.pnl_store import PnLStore
 from src.db.postgres import Database
 from src.llm.hydrogen_batch import HydrogenBatchClient
@@ -204,5 +205,131 @@ async def test_phase2_sign_flip_vault_promotion_and_hydrogen_budget(tmp_path: Pa
         )
         blocked_summary = await hb.generate_and_apply_daily_batch()
         assert blocked_summary.provider == "budget_exhausted"
+    finally:
+        await db.close()
+
+
+def test_stage1_expander_neutralization_and_universe_matrix() -> None:
+    settings = get_settings()
+    validator = FastExprValidator()
+    expander = BlueprintExpander(validator, settings.simulation_defaults)
+    cands = expander.expand_blueprint(
+        blueprint_id=uuid4(),
+        track="POWER_POOL",
+        template_expr="ts_rank({f1}, {d1})",
+        region="ASI",
+        universe="MINVOL1M",
+        delay=1,
+        slots={"f1": {"types": ["MATRIX"]}, "d1": [10, 20, 60]},
+        fields_by_slot={
+            "f1": [
+                {"field_id": "fnd6_ebit", "field_type": "MATRIX", "coverage": 0.9},
+                {"field_id": "anl4_eps", "field_type": "MATRIX", "coverage": 0.9},
+            ]
+        },
+        neutralizations=["COUNTRY", "SUBINDUSTRY", "STATISTICAL"],
+        universes=["MINVOL1M", "MINVOL10M"],
+        max_candidates=18,
+    )
+    assert len(cands) == 18
+    neuts = {c.settings_json["neutralization"] for c in cands}
+    univs = {c.settings_json["universe"] for c in cands}
+    assert neuts == {"COUNTRY", "SUBINDUSTRY", "STATISTICAL"}
+    assert univs == {"MINVOL1M", "MINVOL10M"}
+    assert len({c.settings_hash for c in cands}) == 6
+
+
+@pytest.mark.asyncio
+async def test_stage3_sweeps_respect_region_neutralizations_and_universes(tmp_path: Path) -> None:
+    db_dsn = os.getenv(
+        "POSTGRES_TEST_DSN", "postgresql://uditbajoriya@127.0.0.1:5432/brain_alpha_test"
+    )
+    db = Database(db_dsn)
+    try:
+        await db.connect()
+    except Exception as exc:
+        pytest.skip(f"PostgreSQL test database unavailable: {exc}")
+
+    try:
+        await db.init_schema(PROJECT_ROOT / "sql" / "schema.sql")
+        async with db.pool.acquire() as conn:
+            await conn.execute(
+                "TRUNCATE staging_vault, simulations, blueprints, submitted_alphas, powerpool_themes, data_fields, datasets, gateway_state RESTART IDENTITY CASCADE"
+            )
+
+        settings = get_settings()
+        pnl_store = PnLStore(tmp_path / "pnl", window_years=4, min_overlap_days=60)
+        validator = FastExprValidator()
+        funnel = FunnelEngine(settings, db, pnl_store, validator)
+
+        asi_settings = {
+            "instrumentType": "EQUITY",
+            "region": "ASI",
+            "universe": "MINVOL1M",
+            "delay": 1,
+            "neutralization": "COUNTRY",
+            "decay": 4,
+            "truncation": 0.08,
+        }
+        usa_settings = {
+            **asi_settings,
+            "region": "USA",
+            "universe": "TOP3000",
+            "neutralization": "SUBINDUSTRY",
+        }
+        expr = "ts_rank(close, 20)"
+        canon = canonicalize(expr)
+
+        asi_sid = await db.enqueue_simulation(
+            {
+                "track": "POWER_POOL",
+                "stage": 2,
+                "raw_expr": expr,
+                "canonical_abs_hash": canon.canonical_abs_hash,
+                "sign_bit": canon.sign_bit,
+                "settings_hash": compute_settings_hash(asi_settings),
+                "settings_json": asi_settings,
+                "op_count_post_wrap": 1,
+                "unique_field_count_post_wrap": 1,
+            }
+        )
+        usa_sid = await db.enqueue_simulation(
+            {
+                "track": "REGULAR",
+                "stage": 2,
+                "raw_expr": expr,
+                "canonical_abs_hash": canon.canonical_abs_hash,
+                "sign_bit": canon.sign_bit,
+                "settings_hash": compute_settings_hash(usa_settings),
+                "settings_json": usa_settings,
+                "op_count_post_wrap": 1,
+                "unique_field_count_post_wrap": 1,
+            }
+        )
+        assert asi_sid is not None and usa_sid is not None
+        rows_by_id = {
+            r["sim_id"]: r for r in await db.list_simulations_by_status(["QUEUED"])
+        }
+        asi_row = rows_by_id[asi_sid]
+        usa_row = rows_by_id[usa_sid]
+
+        asi_count = await funnel._enqueue_stage3_sweeps(asi_row)
+        usa_count = await funnel._enqueue_stage3_sweeps(usa_row)
+        assert asi_count > 0 and usa_count > 0
+
+        queued = await db.list_simulations_by_status(["QUEUED"])
+        asi_s3 = [q for q in queued if q["stage"] == 3 and q["settings_json"]["region"] == "ASI"]
+        usa_s3 = [q for q in queued if q["stage"] == 3 and q["settings_json"]["region"] == "USA"]
+
+        asi_neuts = {q["settings_json"]["neutralization"] for q in asi_s3}
+        asi_univs = {q["settings_json"]["universe"] for q in asi_s3}
+        usa_neuts = {q["settings_json"]["neutralization"] for q in usa_s3}
+        usa_univs = {q["settings_json"]["universe"] for q in usa_s3}
+
+        assert {"COUNTRY", "STATISTICAL", "REVERSION_AND_MOMENTUM", "CROWDING", "SUBINDUSTRY"}.issubset(asi_neuts)
+        assert {"MINVOL1M", "MINVOL10M", "TOP500"}.issubset(asi_univs)
+        assert "COUNTRY" not in usa_neuts
+        assert "STATISTICAL" in usa_neuts
+        assert {"TOP3000", "TOP2000", "TOP1000", "TOP500", "TOPSP500"}.issubset(usa_univs)
     finally:
         await db.close()

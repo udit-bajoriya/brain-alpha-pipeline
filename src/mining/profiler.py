@@ -349,6 +349,20 @@ class BrainProfiler:
                 )
                 inserted_bps += 1
 
+                s1_matrix = self.settings.funnel.get("stage1_matrix", {})
+                s1_neuts = (
+                    [str(theme["required_neutralization"])]
+                    if (theme and theme.get("required_neutralization"))
+                    else list(
+                        (s1_matrix.get("neutralizations_by_region") or {}).get(
+                            region, [tpl.get("neutralization") or "SUBINDUSTRY"]
+                        )
+                    )
+                )
+                s1_univs = list(
+                    (s1_matrix.get("universes_by_region") or {}).get(region, [universe])
+                )
+
                 cands = expander.expand_blueprint(
                     blueprint_id=bp_id,
                     track=track,
@@ -360,6 +374,8 @@ class BrainProfiler:
                     fields_by_slot=fields_by_slot,
                     theme_id=theme["theme_id"] if theme else None,
                     neutralization=neutralization,
+                    neutralizations=s1_neuts,
+                    universes=s1_univs,
                     decay=tpl.get("decay"),
                     truncation=tpl.get("truncation"),
                     max_candidates=max_per_blueprint,

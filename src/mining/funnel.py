@@ -575,13 +575,27 @@ class FunnelEngine:
         base_settings = dict(sim["settings_json"])
         base_expr = sim["raw_expr"]
         track = sim["track"]
+        region = str(base_settings["region"]).upper()
+        s3_cfg = self.settings.funnel.get("stage3", {})
 
-        neuts = ["SUBINDUSTRY", "INDUSTRY", "SECTOR", "MARKET"]
+        default_neuts = (
+            ["COUNTRY", "SUBINDUSTRY", "INDUSTRY", "SECTOR", "MARKET", "STATISTICAL", "REVERSION_AND_MOMENTUM", "CROWDING", "FAST", "SLOW", "SLOW_AND_FAST"]
+            if region in ("ASI", "EUR", "GLB")
+            else ["SUBINDUSTRY", "INDUSTRY", "SECTOR", "MARKET", "STATISTICAL", "REVERSION_AND_MOMENTUM", "CROWDING", "FAST", "SLOW", "SLOW_AND_FAST"]
+        )
+        neuts = list((s3_cfg.get("neutralizations_by_region") or {}).get(region, default_neuts))
+
         if track == "POWER_POOL" and sim.get("theme_id"):
             themes = {t["theme_id"]: t for t in await self.db.list_themes()}
             req_n = (themes.get(sim["theme_id"]) or {}).get("required_neutralization")
             if req_n:
                 neuts = [str(req_n)]
+
+        univs = list(
+            (s3_cfg.get("universes_by_region") or {}).get(
+                region, [str(base_settings["universe"])]
+            )
+        )
 
         decays = [0, 4, 8, 12, 15]
         truncations = [0.02, 0.05, 0.08]
@@ -592,16 +606,17 @@ class FunnelEngine:
                 expr_variants.append(alt)
 
         enqueued = 0
-        # Sweep 1: neutralization x decay at base truncation & base expr
+        # Sweep 1: all valid region neutralizations x decays at base universe & truncation
         for neut in neuts:
             for dec in decays:
                 s_json = {**base_settings, "neutralization": neut, "decay": dec}
                 enqueued += await self._enqueue_stage3_item(sim, base_expr, s_json)
 
-        # Sweep 2: truncation grid at base neut/decay
-        for trunc in truncations:
-            s_json = {**base_settings, "truncation": trunc}
-            enqueued += await self._enqueue_stage3_item(sim, base_expr, s_json)
+        # Sweep 2: all valid region universes x truncations (preserving base neut)
+        for univ in univs:
+            for trunc in truncations:
+                s_json = {**base_settings, "universe": univ, "truncation": trunc}
+                enqueued += await self._enqueue_stage3_item(sim, base_expr, s_json)
 
         # Sweep 3: adjacent lookback variants for Plateau Rule validation
         for alt_expr in expr_variants[1:]:

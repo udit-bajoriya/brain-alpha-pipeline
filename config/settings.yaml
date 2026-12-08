@@ -90,6 +90,27 @@ funnel:
     low_corr_cutoff: 0.25
     max_single_year_pnl_share: 0.35
     min_theme_multiplier: 1.0
+    neutralizations_by_region:
+      USA: ["SUBINDUSTRY", "INDUSTRY", "SECTOR", "MARKET", "STATISTICAL", "REVERSION_AND_MOMENTUM", "CROWDING", "FAST", "SLOW", "SLOW_AND_FAST"]
+      ASI: ["COUNTRY", "SUBINDUSTRY", "INDUSTRY", "SECTOR", "MARKET", "STATISTICAL", "REVERSION_AND_MOMENTUM", "CROWDING", "FAST", "SLOW", "SLOW_AND_FAST"]
+      EUR: ["COUNTRY", "SUBINDUSTRY", "INDUSTRY", "SECTOR", "MARKET", "STATISTICAL", "REVERSION_AND_MOMENTUM", "CROWDING", "FAST", "SLOW", "SLOW_AND_FAST"]
+      GLB: ["COUNTRY", "SUBINDUSTRY", "INDUSTRY", "SECTOR", "MARKET", "STATISTICAL", "REVERSION_AND_MOMENTUM", "CROWDING", "FAST", "SLOW", "SLOW_AND_FAST"]
+    universes_by_region:
+      USA: ["TOP3000", "TOP2000", "TOP1000", "TOP500", "TOPSP500"]
+      ASI: ["MINVOL1M", "MINVOL10M", "TOP500"]
+      EUR: ["TOP2500", "TOP1200", "TOP800", "TOP400"]
+      GLB: ["TOP3000", "MINVOL1M", "MINVOL10M"]
+  stage1_matrix:
+    neutralizations_by_region:
+      USA: ["SUBINDUSTRY", "STATISTICAL"]
+      ASI: ["COUNTRY", "SUBINDUSTRY", "STATISTICAL"]
+      EUR: ["COUNTRY", "SUBINDUSTRY", "STATISTICAL"]
+      GLB: ["COUNTRY", "SUBINDUSTRY", "STATISTICAL"]
+    universes_by_region:
+      USA: ["TOP3000"]
+      ASI: ["MINVOL1M", "MINVOL10M"]
+      EUR: ["TOP2500"]
+      GLB: ["TOP3000"]
   combo_ir:
     weighting: "equal"
     turnover_cost_bps: 10.0
