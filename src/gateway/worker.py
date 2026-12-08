@@ -19,6 +19,7 @@ from src.llm.ollama_client import OllamaClient
 from src.mining.decorrelator import Decorrelator
 from src.mining.funnel import FunnelEngine
 from src.mining.portfolio_gate import PortfolioGate
+from src.mining.profiler import BrainProfiler
 
 
 def extract_themes_from_alpha(
@@ -92,6 +93,7 @@ class SimulationWorker:
         portfolio_gate: PortfolioGate | None = None,
         bandit: BanditEngine | None = None,
         telemetry: TelemetryLogger | None = None,
+        profiler: BrainProfiler | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
@@ -109,6 +111,7 @@ class SimulationWorker:
         )
         self.bandit = bandit or BanditEngine(settings, db, pnl_store)
         self.telemetry = telemetry or TelemetryLogger(settings.telemetry_dir)
+        self.profiler = profiler or BrainProfiler(settings, db, pnl_store, auth)
 
     async def allowed_tracks(self) -> list[str]:
         tracks = []
@@ -131,6 +134,13 @@ class SimulationWorker:
 
         # Resume any previously POLLING simulations first
         await self._poll_outstanding(stats)
+
+        try:
+            refilled = await self.profiler.replenish_stage1_if_low()
+            if refilled:
+                stats["stage1_refilled"] = refilled
+        except Exception:
+            pass
 
         queued = await self.db.claim_queued_simulations(limit=batch_limit, allowed_tracks=tracks)
         if queued:

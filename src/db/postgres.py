@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -165,6 +166,28 @@ class Database:
         async with self.pool.acquire() as conn:
             recs = await conn.fetch(sql, *params)
         return [dict(r) for r in recs]
+
+    async def get_used_field_counts(self, region: str, delay: int) -> dict[str, int]:
+        """Count how many times each identifier appears in recent simulations for (region, delay)."""
+        async with self.pool.acquire() as conn:
+            recs = await conn.fetch(
+                """
+                SELECT raw_expr
+                FROM simulations
+                WHERE settings_json->>'region' = $1
+                  AND COALESCE((settings_json->>'delay')::int, 1) = $2
+                ORDER BY created_at DESC
+                LIMIT 1000
+                """,
+                region,
+                int(delay),
+            )
+        counts: dict[str, int] = {}
+        ident_re = re.compile(r"\b[a-zA-Z_][a-zA-Z0-9_]*\b")
+        for rec in recs:
+            for tok in set(ident_re.findall(str(rec["raw_expr"]))):
+                counts[tok] = counts.get(tok, 0) + 1
+        return counts
 
     # ------------------------------------------------------------------
     # Power Pool Themes (Item 5)
@@ -390,19 +413,39 @@ class Database:
         if limit <= 0:
             return []
         tracks = allowed_tracks or ["REGULAR", "POWER_POOL"]
+        s1_reserve = max(1, (limit * 20) // 100) if limit >= 3 else 0
         s3_cap = max(1, (limit * 30) // 100) if limit >= 3 else 1
-        s2_cap = max(1, (limit * 30) // 100) if limit >= 3 else 1
+        s2_cap = (
+            max(1, min((limit * 30) // 100, max(0, limit - s1_reserve - s3_cap)))
+            if limit >= 3
+            else 1
+        )
 
         claim_stage_sql = """
-            WITH picked AS (
-                SELECT sim_id
+            WITH ranked AS (
+                SELECT sim_id,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY CASE
+                               WHEN $3 = 1 THEN COALESCE(blueprint_id::text, canonical_abs_hash)
+                               ELSE canonical_abs_hash
+                           END
+                           ORDER BY CASE WHEN track = 'POWER_POOL' THEN 0 ELSE 1 END, created_at ASC
+                       ) AS rr_rn,
+                       CASE WHEN track = 'POWER_POOL' THEN 0 ELSE 1 END AS track_prio,
+                       created_at
                 FROM simulations
                 WHERE status = 'QUEUED'
                   AND track = ANY($2::text[])
                   AND stage = $3
-                ORDER BY CASE WHEN track = 'POWER_POOL' THEN 0 ELSE 1 END, created_at ASC
+            ),
+            picked AS (
+                SELECT s.sim_id
+                FROM simulations s
+                JOIN ranked r ON r.sim_id = s.sim_id
+                WHERE s.status = 'QUEUED'
+                ORDER BY r.rr_rn ASC, r.track_prio ASC, r.created_at ASC
                 LIMIT $1
-                FOR UPDATE SKIP LOCKED
+                FOR UPDATE OF s SKIP LOCKED
             )
             UPDATE simulations s
             SET status = 'IN_FLIGHT',
@@ -433,6 +476,10 @@ class Database:
         claimed: list[Any] = []
         async with self.pool.acquire() as conn:
             async with conn.transaction():
+                if s1_reserve > 0:
+                    recs = await conn.fetch(claim_stage_sql, s1_reserve, tracks, 1)
+                    claimed.extend(recs)
+
                 for stg, cap in ((3, s3_cap), (2, s2_cap)):
                     rem = limit - len(claimed)
                     if rem <= 0:

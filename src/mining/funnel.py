@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import random
+import re
 from dataclasses import dataclass
 from statistics import NormalDist
 from typing import Any, Mapping, Sequence
@@ -73,6 +74,17 @@ _LOOKBACK_CALLS = {
 
 _GROUP_CYCLE = ["subindustry", "industry", "sector"]
 _CS_WRAPPER_SWAP = {"rank": "zscore", "zscore": "rank"}
+_SKELETON_NUM_RE = re.compile(r"\b\d+(?:\.\d+)?\b")
+
+
+def _expr_skeleton(expr: str) -> str:
+    """Normalize lookback/sign/outer rank differences to cluster near-identical siblings."""
+    canon = canonicalize(expr).canonical_abs_expr
+    s = _SKELETON_NUM_RE.sub("N", canon)
+    for prefix in ("rank(", "zscore("):
+        if s.startswith(prefix) and s.endswith(")"):
+            s = s[len(prefix) : -1]
+    return s
 
 
 def compute_daily_dsr(
@@ -519,6 +531,11 @@ class FunnelEngine:
         return enqueued
 
     async def promote_stage2_to_stage3(self, max_promote: int = 4) -> int:
+        s3_cfg = self.settings.funnel.get("stage3", {})
+        max_queued_s3 = int(s3_cfg.get("max_queued", 250))
+        if await self.db.count_queued_simulations(stage=3) >= max_queued_s3:
+            return 0
+
         s2_cfg = self.settings.funnel.get("stage2", {})
         ann = float(s2_cfg.get("annualization_factor", 252))
         min_dsr = float(s2_cfg.get("min_dsr_prob", 0.95))
@@ -537,9 +554,14 @@ class FunnelEngine:
                 )
             )
 
-        candidates = s2_rows + [r for r in s1_promotable if r["sim_id"] not in {x["sim_id"] for x in s2_rows}]
+        candidates = sorted(
+            s2_rows + [r for r in s1_promotable if r["sim_id"] not in {x["sim_id"] for x in s2_rows}],
+            key=lambda r: float(r.get("sharpe") or 0.0),
+            reverse=True,
+        )
         enqueued_sweeps = 0
         promoted = 0
+        seen_skeletons: set[tuple[str, str]] = set()
 
         for sim in candidates:
             if promoted >= max_promote:
@@ -552,6 +574,11 @@ class FunnelEngine:
 
             track = sim["track"]
             region = str(sim["settings_json"]["region"])
+            skel_key = (track, _expr_skeleton(sim["raw_expr"]))
+            if skel_key in seen_skeletons:
+                if sim["stage"] == 2:
+                    await self.db.mark_funnel_processed(sim["sim_id"])
+                continue
             trial_sharpes = await self.db.get_trial_sharpes(track, limit=500)
             daily_trials = [abs(s) / math.sqrt(ann) for s in trial_sharpes]
             sr_var = float(np.var(daily_trials, ddof=1)) if len(daily_trials) > 1 else 0.001
@@ -574,6 +601,7 @@ class FunnelEngine:
 
             # Promote if DSR meets threshold
             if dsr >= min_dsr:
+                seen_skeletons.add(skel_key)
                 enqueued_sweeps += await self._enqueue_stage3_sweeps(sim)
                 promoted += 1
 
@@ -614,19 +642,25 @@ class FunnelEngine:
                 expr_variants.append(alt)
 
         enqueued = 0
-        # Sweep 1: all valid region neutralizations x decays at base universe & truncation
+        # Sweep 1: all valid region neutralizations at base decay, universe & truncation
         for neut in neuts:
-            for dec in decays:
-                s_json = {**base_settings, "neutralization": neut, "decay": dec}
-                enqueued += await self._enqueue_stage3_item(sim, base_expr, s_json)
+            s_json = {**base_settings, "neutralization": neut}
+            enqueued += await self._enqueue_stage3_item(sim, base_expr, s_json)
 
-        # Sweep 2: all valid region universes x truncations (preserving base neut)
+        # Sweep 2: decays at base neutralization & universe
+        for dec in decays:
+            s_json = {**base_settings, "decay": dec}
+            enqueued += await self._enqueue_stage3_item(sim, base_expr, s_json)
+
+        # Sweep 3: all valid region universes at base truncation, plus tight truncations on base universe
         for univ in univs:
-            for trunc in truncations:
-                s_json = {**base_settings, "universe": univ, "truncation": trunc}
-                enqueued += await self._enqueue_stage3_item(sim, base_expr, s_json)
+            s_json = {**base_settings, "universe": univ}
+            enqueued += await self._enqueue_stage3_item(sim, base_expr, s_json)
+        for trunc in truncations:
+            s_json = {**base_settings, "truncation": trunc}
+            enqueued += await self._enqueue_stage3_item(sim, base_expr, s_json)
 
-        # Sweep 3: adjacent lookback variants for Plateau Rule validation
+        # Sweep 4: adjacent lookback variants for Plateau Rule validation
         for alt_expr in expr_variants[1:]:
             enqueued += await self._enqueue_stage3_item(sim, alt_expr, base_settings)
 

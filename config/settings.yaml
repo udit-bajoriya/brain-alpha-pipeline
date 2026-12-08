@@ -77,7 +77,8 @@ funnel:
     min_coverage: 0.75
     wait_for_sign_flip_before_stage2: true
     max_per_blueprint: 9
-    max_queued_per_track: 60
+    min_queued_per_track: 12
+    max_queued_per_track: 40
   stage2:
     annualization_factor: 252
     dsr_unit: "daily"

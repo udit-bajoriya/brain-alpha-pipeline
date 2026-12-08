@@ -284,6 +284,7 @@ class BrainProfiler:
 
         inserted_bps = 0
         enqueued_sims = 0
+        used_counts_cache: dict[tuple[str, int], dict[str, int]] = {}
 
         for tpl in templates:
             track = tpl["track"]
@@ -315,9 +316,17 @@ class BrainProfiler:
                 fields_by_slot: dict[str, list[dict[str, Any]]] = {}
                 used_datasets: set[str] = set()
                 missing_slot = False
+                if (region, delay) not in used_counts_cache:
+                    used_counts_cache[(region, delay)] = await self.db.get_used_field_counts(
+                        region, delay
+                    )
+                used_counts = used_counts_cache[(region, delay)]
+
                 for sname, sspec in tpl["slots"].items():
                     if isinstance(sspec, list):
                         continue
+                    slot_limit = int(sspec.get("limit", 20))
+                    pool_limit = max(80, slot_limit * 4) if not sspec.get("field_ids") else slot_limit
                     rows = await self.db.query_fields(
                         region=region,
                         delay=delay,
@@ -329,7 +338,7 @@ class BrainProfiler:
                             else None
                         ),
                         field_ids=sspec.get("field_ids"),
-                        limit=int(sspec.get("limit", 20)),
+                        limit=pool_limit,
                     )
                     if not rows and theme_datasets:
                         rows = await self.db.query_fields(
@@ -338,11 +347,23 @@ class BrainProfiler:
                             universe=universe,
                             field_types=sspec.get("types"),
                             field_ids=sspec.get("field_ids"),
-                            limit=int(sspec.get("limit", 20)),
+                            limit=pool_limit,
                         )
                     if not rows:
                         missing_slot = True
                         break
+                    if not sspec.get("field_ids"):
+                        rows = sorted(
+                            rows,
+                            key=lambda r: (
+                                used_counts.get(str(r["field_id"]), 0),
+                                -float(r.get("coverage") or 0.0),
+                                str(r["field_id"]),
+                            ),
+                        )[:slot_limit]
+                        for r in rows:
+                            fid = str(r["field_id"])
+                            used_counts[fid] = used_counts.get(fid, 0) + 1
                     fields_by_slot[sname] = rows
                     used_datasets.update(str(r["dataset_id"]) for r in rows)
 
@@ -418,3 +439,24 @@ class BrainProfiler:
                         queued_by_track[track] = queued_by_track.get(track, 0) + 1
 
         return {"blueprints": inserted_bps, "enqueued_simulations": enqueued_sims}
+
+    async def replenish_stage1_if_low(self) -> int:
+        """Keep diverse untested Stage 1 candidates topped up so Stage 1 never stalls."""
+        s1_cfg = self.settings.funnel.get("stage1", {})
+        min_queued = int(s1_cfg.get("min_queued_per_track", 12))
+        pp_state = await self.db.get_gateway_state("power_pool_track") or {}
+        pp_paused = bool(pp_state.get("paused", False))
+
+        low = await self.db.count_queued_simulations(stage=1, track="REGULAR") < min_queued
+        if not pp_paused and not low:
+            low = await self.db.count_queued_simulations(stage=1, track="POWER_POOL") < min_queued
+        if not low:
+            return 0
+
+        added = 0
+        for rel in ("generated_blueprints.json", "starter_blueprints.json"):
+            bp_path = self.settings.project_root / "config" / rel
+            if bp_path.exists():
+                res = await self.seed_starter_blueprints_and_enqueue(blueprints_path=bp_path)
+                added += int(res.get("enqueued_simulations", 0))
+        return added

@@ -19,6 +19,7 @@ from src.ast_engine.parser import (
 )
 
 _COMMUTATIVE_OPS = {"+", "*", "==", "!=", "&&", "||"}
+_IDEMPOTENT_SINGLE_ARG_CALLS = {"rank", "zscore"}
 
 
 @dataclass(frozen=True)
@@ -148,6 +149,16 @@ def _canonicalize_signed(node: ASTNode) -> tuple[ASTNode, int]:
         c_kwargs = tuple(
             sorted(((k, _canonicalize_inner(v)) for k, v in node.kwargs), key=lambda kv: kv[0])
         )
+        # Collapse idempotent cross-sectional wrappers: rank(rank(x)) -> rank(x)
+        if (
+            node.name in _IDEMPOTENT_SINGLE_ARG_CALLS
+            and len(c_args) == 1
+            and not c_kwargs
+            and isinstance(c_args[0], CallNode)
+            and c_args[0].name == node.name
+            and not c_args[0].kwargs
+        ):
+            return c_args[0], 1
         return CallNode(node.name, c_args, c_kwargs), 1
 
     raise TypeError(f"Unsupported AST node: {type(node)}")

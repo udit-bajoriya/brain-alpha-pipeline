@@ -556,3 +556,104 @@ async def test_stage3_critic_repairs_and_learns_from_outcomes(tmp_path: Path) ->
         assert lessons["best_examples"][0]["child_expr"] == child["raw_expr"]
     finally:
         await db.close()
+
+
+@pytest.mark.asyncio
+async def test_idempotent_canonicalizer_stage3_round_robin_and_20pct_stage1_reserve() -> None:
+    assert canonicalize("rank(rank(close))").canonical_abs_hash == canonicalize("rank(close)").canonical_abs_hash
+    assert canonicalize("zscore(zscore(volume))").canonical_abs_hash == canonicalize("zscore(volume)").canonical_abs_hash
+
+    db_dsn = os.getenv(
+        "POSTGRES_TEST_DSN", "postgresql://uditbajoriya@127.0.0.1:5432/brain_alpha_test"
+    )
+    db = Database(db_dsn)
+    try:
+        await db.connect()
+    except Exception as exc:
+        pytest.skip(f"PostgreSQL test database unavailable: {exc}")
+
+    try:
+        await db.init_schema(PROJECT_ROOT / "sql" / "schema.sql")
+        async with db.pool.acquire() as conn:
+            await conn.execute(
+                "TRUNCATE critic_episodes, staging_vault, simulations, blueprints, submitted_alphas, powerpool_themes, data_fields, datasets, gateway_state RESTART IDENTITY CASCADE"
+            )
+
+        base_settings = {
+            "instrumentType": "EQUITY",
+            "region": "USA",
+            "universe": "TOP3000",
+            "delay": 1,
+            "neutralization": "SUBINDUSTRY",
+            "decay": 4,
+            "truncation": 0.08,
+        }
+        sh = compute_settings_hash(base_settings)
+
+        # Queue 10 Stage 1, 10 Stage 2, and 6 copies of Alpha A + 6 copies of Alpha B in Stage 3
+        for idx in range(10):
+            expr = f"ts_rank(close, {10 + idx})"
+            c = canonicalize(expr)
+            await db.enqueue_simulation(
+                {
+                    "track": "REGULAR",
+                    "stage": 1,
+                    "raw_expr": expr,
+                    "canonical_abs_hash": c.canonical_abs_hash,
+                    "sign_bit": c.sign_bit,
+                    "settings_hash": sh,
+                    "settings_json": base_settings,
+                    "op_count_post_wrap": 1,
+                    "unique_field_count_post_wrap": 1,
+                }
+            )
+            expr2 = f"ts_zscore(volume, {20 + idx})"
+            c2 = canonicalize(expr2)
+            await db.enqueue_simulation(
+                {
+                    "track": "REGULAR",
+                    "stage": 2,
+                    "raw_expr": expr2,
+                    "canonical_abs_hash": c2.canonical_abs_hash,
+                    "sign_bit": c2.sign_bit,
+                    "settings_hash": sh,
+                    "settings_json": base_settings,
+                    "op_count_post_wrap": 1,
+                    "unique_field_count_post_wrap": 1,
+                }
+            )
+
+        for alpha_idx, expr3 in enumerate(("ts_delta(returns, 5)", "ts_delta(open, 10)")):
+            c3 = canonicalize(expr3)
+            for dec in range(6):
+                s3 = {**base_settings, "decay": dec}
+                await db.enqueue_simulation(
+                    {
+                        "track": "POWER_POOL" if alpha_idx == 0 else "REGULAR",
+                        "stage": 3,
+                        "raw_expr": expr3,
+                        "canonical_abs_hash": c3.canonical_abs_hash,
+                        "sign_bit": c3.sign_bit,
+                        "settings_hash": compute_settings_hash(s3),
+                        "settings_json": s3,
+                        "op_count_post_wrap": 1,
+                        "unique_field_count_post_wrap": 1,
+                    }
+                )
+
+        claimed = await db.claim_queued_simulations(limit=20, allowed_tracks=["REGULAR", "POWER_POOL"])
+        assert len(claimed) == 20
+        by_stage = {1: 0, 2: 0, 3: 0}
+        s3_exprs: list[str] = []
+        for row in claimed:
+            by_stage[int(row["stage"])] += 1
+            if int(row["stage"]) == 3:
+                s3_exprs.append(row["raw_expr"])
+
+        # Guaranteed >= 20% Stage 1 (here 8/20 = 40%), plus Stage 2 & Stage 3 simultaneously
+        assert by_stage[1] >= 4
+        assert by_stage == {1: 8, 2: 6, 3: 6}
+        # Stage 3 round-robin pulls BOTH distinct expressions instead of 6 copies of Alpha A
+        assert set(s3_exprs) == {"ts_delta(returns, 5)", "ts_delta(open, 10)"}
+    finally:
+        await db.close()
