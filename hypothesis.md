@@ -8,16 +8,24 @@ Format examples:
 - `[REGULAR | USA] Test whether 20-day news surprise divided by 60-day volatility predicts short-term reversal`
 
 ## User Ideas & Hypotheses
+- [x] [POWER_POOL | ASI] group_rank(ts_decay_linear(aggregate_sentiment_total, 10), country) :: Gradual news sentiment diffusion across Asian equity markets (Hong & Stein / LLM sentiment diffusion, ASI news85 smoothed by country) *(seeded: `user_gradual_news_sentiment_diffusion_acr`, 3 sims)*
+- [x] [POWER_POOL | ASI] group_neutralize(ts_ir(normalized_trend_indicator_0, 60), country) :: Cross-country gradual trend consistency captures institutional momentum spillover in ASI price_signal_dl *(seeded: `user_cross_country_gradual_trend_consiste`, 3 sims)*
+- [x] [POWER_POOL | ASI] group_rank(vec_avg(consecutive_return_streak_length), subindustry) :: Behavioral return streak length captures retail overreaction and short-horizon mean reversion in Asian equities *(seeded: `user_behavioral_return_streak_length_capt`, 3 sims)*
+- [x] [POWER_POOL | ASI] group_neutralize(ts_rank(actual_earnings_surprise_pct_lasty_medium, 60), sector) :: Multi-horizon post-earnings announcement drift under gradual analyst revision adjustment *(seeded: `user_multi_horizon_post_earnings_announce`, 3 sims)*
+- [x] [REGULAR | USA] group_rank(ts_zscore(actual_month_short_volume, 60), subindustry) :: Relative short-volume spikes within subindustry reflect informed supply-side pessimism *(seeded: `user_relative_short_volume_spikes_within`, 2 sims)*
+- [x] [REGULAR | USA] group_neutralize(rank(ts_delta(accounts_cash_and_equivalents, 60)) - rank(ts_delta(close, 60)), sector) :: Sloan (1996) cash-flow accumulation outpacing trailing equity return signals persistent fundamental quality *(seeded: `user_sloan_1996_cash_flow_accumulation_ou`, 2 sims)*
+- [x] [REGULAR | USA] group_rank(ts_ir(actual_last_year_ebitda_2, 120), industry) :: Low-turnover EBITDA consistency (Starmine) captures quality premium while keeping turnover controlled *(seeded: `user_low_turnover_ebitda_consistency_star`, 2 sims)*
+- [x] [REGULAR | USA] rank(group_neutralize(ts_corr(accumulation_distribution_50d, volume, 60), subindustry)) :: Volume-confirmed accumulation-distribution co-movement normalized cross-sectionally against concentrated weight *(seeded: `user_volume_confirmed_accumulation_distri`, 2 sims)*
 
 <!-- PIPELINE:AUTO_GENERATED_START -->
 ## Pipeline Hypotheses, Findings & Learnings *(Auto-Updated)*
-- **Queue Snapshot:** Stage 1 `QUEUED=54` | Stage 2 `QUEUED=102` | Stage 3 `QUEUED=92` | Staging Vault=`0` *(refreshed: 2026-12-08 10:43 UTC)*
+- **Queue Snapshot:** Stage 1 `QUEUED=78` | Stage 2 `QUEUED=102` | Stage 3 `QUEUED=94` | Staging Vault=`0` *(refreshed: 2026-12-08 10:47 UTC)*
 
 ### Active Blueprints & Hypotheses (Top / Recent)
 | Track | Region | Family | Hypothesis | Template Expr | Completed | Best Sharpe |
 | :--- | :--- | :--- | :--- | :--- | :---: | :---: |
 | `POWER_POOL` | `ASI` | `pp_ts_corr_momentum` | Rolling co-movement between fundamental/market fields ranks intra-industry decoupling. | `group_rank(ts_corr({f1}, {f2}, {d1}), {grp})` | 15/38 | 3.86 |
-| `REGULAR` | `USA` | `reg_ts_regression_residual` | Orthogonal residual of signal against market/price factor isolates pure idiosyncratic alpha. | `rank(ts_regression({f1}, {f2}, {d1}, rettype=0))` | 205/302 | 3.15 |
+| `REGULAR` | `USA` | `reg_ts_regression_residual` | Orthogonal residual of signal against market/price factor isolates pure idiosyncratic alpha. | `rank(ts_regression({f1}, {f2}, {d1}, rettype=0))` | 208/302 | 3.15 |
 | `POWER_POOL` | `ASI` | `pp_asi_corr_volume_coupling` | Rolling co-movement between ASI sentiment/DL signals and volume detects informed institutional accumulation. | `group_neutralize(ts_corr({f1}, volume, {d1}), {grp})` | 17/28 | 2.38 |
 | `REGULAR` | `USA` | `reg_regime_gated_reversion` | Regime-conditioned z-score reversion trades only during smoothed liquidity/activity expansion without stale lo | `if_else(ts_mean({f2}, 40) > ts_mean({f2}, 120), rank(ts_zscore({f1}, {` | 60/104 | 1.93 |
 | `POWER_POOL` | `ASI` | `pp_asi_ai_news_surprise` | ASI Dec26 AI news & NLP sentiment z-score captures under-reacted regional earnings/news catalysts within 2 ope | `group_neutralize(ts_zscore({f1}, {d1}), {grp})` | 41/93 | 1.51 |
