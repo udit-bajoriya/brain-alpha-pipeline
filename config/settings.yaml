@@ -102,6 +102,13 @@ funnel:
       ASI: ["MINVOL1M", "MINVOL10M", "TOP500"]
       EUR: ["TOP2500", "TOP1200", "TOP800", "TOP400"]
       GLB: ["TOP3000", "MINVOL1M", "MINVOL10M"]
+  stage3_critic:
+    enabled: true
+    min_sharpe_regular: 1.15
+    min_sharpe_power_pool: 0.90
+    max_critiques_per_cycle: 2
+    max_repairs_per_alpha: 2
+    max_queued_stage2: 150
   stage1_matrix:
     neutralizations_by_region:
       USA: ["SUBINDUSTRY", "STATISTICAL"]

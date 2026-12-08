@@ -31,6 +31,7 @@ from src.ast_engine.validator import FastExprValidator
 from src.config import PipelineSettings
 from src.db.pnl_store import PnLStore, masked_pearson_corr
 from src.db.postgres import Database
+from src.learning.stage3_critic import Stage3Critic
 from src.llm.ollama_client import OllamaClient
 
 
@@ -308,6 +309,7 @@ class FunnelCycleReport:
     stage2_children_enqueued: int
     stage3_sweeps_enqueued: int
     stage3_promoted_to_vault: int
+    stage3_critic_repairs_enqueued: int = 0
 
 
 class FunnelEngine:
@@ -321,6 +323,7 @@ class FunnelEngine:
         validator: FastExprValidator,
         ollama: OllamaClient | None = None,
         rng_seed: int = 42,
+        critic: Stage3Critic | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
@@ -328,6 +331,10 @@ class FunnelEngine:
         self.validator = validator
         self.ollama = ollama
         self.rng = random.Random(rng_seed)
+        self.critic = critic or (
+            Stage3Critic(settings, db, validator, ollama) if ollama is not None else None
+        )
+        self._last_critic_repairs = 0
 
     async def run_funnel_cycle(self) -> tuple[FunnelCycleReport, list[dict[str, Any]]]:
         """Process completed sims across Stages 1..3 and return Stage 3 Vault candidates."""
@@ -341,6 +348,7 @@ class FunnelEngine:
                 stage2_children_enqueued=ga_children,
                 stage3_sweeps_enqueued=sweeps,
                 stage3_promoted_to_vault=len(vault_ready),
+                stage3_critic_repairs_enqueued=self._last_critic_repairs,
             ),
             vault_ready,
         )
@@ -662,6 +670,7 @@ class FunnelEngine:
 
         rows = await self.db.get_unprocessed_completed_simulations(stage=3, limit=100)
         promoted_to_gate: list[dict[str, Any]] = []
+        near_misses: list[dict[str, Any]] = []
 
         for sim in rows:
             sharpe = float(sim.get("sharpe") or 0.0)
@@ -671,6 +680,7 @@ class FunnelEngine:
 
             if sharpe < floor or has_strict_check_failure(checks):
                 await self.db.mark_funnel_processed(sim["sim_id"])
+                near_misses.append(sim)
                 continue
 
             # 1. Plateau Rule across Stage 3 sweep family
@@ -692,6 +702,7 @@ class FunnelEngine:
                 power_pool_floor=pp_floor,
             ):
                 await self.db.mark_funnel_processed(sim["sim_id"])
+                near_misses.append(sim)
                 continue
 
             # 2. Temporal stability: 2Y Sharpe & <=35% single-year PnL
@@ -705,6 +716,7 @@ class FunnelEngine:
                     await self.db.mark_funnel_processed(
                         sim["sim_id"], yearly_stats_json=yearly_stats
                     )
+                    near_misses.append(sim)
                     continue
 
             two_yr = sim.get("two_year_sharpe")
@@ -728,6 +740,7 @@ class FunnelEngine:
                     await self.db.mark_funnel_processed(
                         sim["sim_id"], yearly_stats_json=yearly_stats
                     )
+                    near_misses.append(sim)
                     continue
 
             # 3. Power Pool theme multiplier check (FIX-09: >= 1.0 float-safe)
@@ -745,4 +758,9 @@ class FunnelEngine:
             await self.db.mark_funnel_processed(sim["sim_id"], yearly_stats_json=yearly_stats)
             promoted_to_gate.append(sim)
 
+        self._last_critic_repairs = (
+            await self.critic.critique_and_enqueue(near_misses)
+            if self.critic is not None
+            else 0
+        )
         return promoted_to_gate

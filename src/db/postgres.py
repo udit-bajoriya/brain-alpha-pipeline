@@ -1256,6 +1256,192 @@ class Database:
             )
         return int(cnt or 0)
 
+    async def record_critic_episode(self, ep: dict[str, Any]) -> UUID | None:
+        query = """
+            INSERT INTO critic_episodes (
+                parent_sim_id, child_sim_id, track, region,
+                failure_signature, strategy_tag, diagnosis,
+                parent_expr, child_expr,
+                parent_sharpe, parent_fitness, parent_turnover, parent_failed_count
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+            ON CONFLICT (child_sim_id) DO NOTHING
+            RETURNING episode_id
+        """
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                query,
+                ep["parent_sim_id"],
+                ep["child_sim_id"],
+                ep["track"],
+                ep["region"],
+                ep["failure_signature"],
+                ep["strategy_tag"],
+                ep.get("diagnosis", "")[:500],
+                ep["parent_expr"],
+                ep["child_expr"],
+                ep.get("parent_sharpe"),
+                ep.get("parent_fitness"),
+                ep.get("parent_turnover"),
+                int(ep.get("parent_failed_count", 0)),
+            )
+        return row["episode_id"] if row else None
+
+    async def has_critic_episode_for_sim_or_expr(
+        self,
+        sim_id: UUID,
+        *,
+        parent_expr: str | None = None,
+        region: str | None = None,
+    ) -> bool:
+        async with self.pool.acquire() as conn:
+            exists = await conn.fetchval(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM critic_episodes
+                    WHERE parent_sim_id = $1 OR child_sim_id = $1
+                )
+                """,
+                sim_id,
+            )
+            if exists:
+                return True
+            if parent_expr and region:
+                same_expr = await conn.fetchval(
+                    """
+                    SELECT EXISTS (
+                        SELECT 1 FROM critic_episodes
+                        WHERE parent_expr = $1 AND region = $2
+                    )
+                    """,
+                    parent_expr,
+                    region,
+                )
+                return bool(same_expr)
+        return False
+
+    async def get_unresolved_critic_episodes(self, limit: int = 50) -> list[dict[str, Any]]:
+        query = """
+            SELECT ce.*,
+                   s.status AS live_child_status,
+                   s.sharpe AS live_child_sharpe,
+                   s.fitness AS live_child_fitness,
+                   s.turnover AS live_child_turnover,
+                   s.two_year_sharpe AS live_child_two_year_sharpe,
+                   s.is_checks_json AS live_child_checks_json
+            FROM critic_episodes ce
+            JOIN simulations s ON s.sim_id = ce.child_sim_id
+            WHERE NOT ce.resolved
+              AND s.status IN ('COMPLETED', 'DEAD_LETTER', 'FAILED_SYNTAX')
+            ORDER BY ce.created_at ASC
+            LIMIT $1
+        """
+        async with self.pool.acquire() as conn:
+            recs = await conn.fetch(query, limit)
+        out: list[dict[str, Any]] = []
+        for r in recs:
+            d = dict(r)
+            if isinstance(d.get("live_child_checks_json"), str):
+                d["live_child_checks_json"] = json.loads(d["live_child_checks_json"])
+            out.append(d)
+        return out
+
+    async def resolve_critic_episode(
+        self,
+        episode_id: UUID,
+        *,
+        child_status: str,
+        child_sharpe: float | None,
+        child_fitness: float | None,
+        child_turnover: float | None,
+        child_failed_count: int | None,
+        reward: float,
+    ) -> None:
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE critic_episodes
+                SET child_status = $2,
+                    child_sharpe = $3,
+                    child_fitness = $4,
+                    child_turnover = $5,
+                    child_failed_count = $6,
+                    reward = $7,
+                    resolved = TRUE,
+                    resolved_at = NOW()
+                WHERE episode_id = $1
+                """,
+                episode_id,
+                child_status,
+                child_sharpe,
+                child_fitness,
+                child_turnover,
+                child_failed_count,
+                float(reward),
+            )
+
+    async def get_critic_lessons(
+        self,
+        *,
+        failure_signature: str,
+        track: str,
+        region: str | None = None,
+    ) -> dict[str, Any]:
+        """Aggregate learned strategy performance & best/worst examples for prompting."""
+        async with self.pool.acquire() as conn:
+            strat_recs = await conn.fetch(
+                """
+                SELECT strategy_tag,
+                       COUNT(*)::int AS uses,
+                       AVG(reward) AS avg_reward,
+                       COUNT(*) FILTER (WHERE reward > 0)::int AS wins
+                FROM critic_episodes
+                WHERE resolved
+                  AND track = $1
+                  AND (failure_signature = $2 OR $2 = '')
+                GROUP BY strategy_tag
+                ORDER BY AVG(reward) DESC NULLS LAST, COUNT(*) DESC
+                LIMIT 6
+                """,
+                track,
+                failure_signature,
+            )
+            example_recs = await conn.fetch(
+                """
+                SELECT strategy_tag, parent_expr, child_expr,
+                       parent_sharpe, child_sharpe,
+                       parent_fitness, child_fitness,
+                       parent_turnover, child_turnover,
+                       reward
+                FROM critic_episodes
+                WHERE resolved
+                  AND track = $1
+                  AND ($2::text IS NULL OR region = $2)
+                  AND reward IS NOT NULL
+                ORDER BY reward DESC
+                LIMIT 3
+                """,
+                track,
+                region,
+            )
+            bad_recs = await conn.fetch(
+                """
+                SELECT strategy_tag, child_expr, reward
+                FROM critic_episodes
+                WHERE resolved
+                  AND track = $1
+                  AND reward < 0
+                ORDER BY reward ASC
+                LIMIT 2
+                """,
+                track,
+            )
+        return {
+            "strategies": [dict(r) for r in strat_recs],
+            "best_examples": [dict(r) for r in example_recs],
+            "avoid_examples": [dict(r) for r in bad_recs],
+        }
+
     @staticmethod
     def _decode_sim_row(rec: asyncpg.Record) -> dict[str, Any]:
         d = dict(rec)

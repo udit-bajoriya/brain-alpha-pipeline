@@ -413,3 +413,146 @@ async def test_simultaneous_multistage_claim_and_queued_count() -> None:
         assert by_stage == {3: 3, 2: 3, 1: 4}
     finally:
         await db.close()
+
+
+@pytest.mark.asyncio
+async def test_stage3_critic_repairs_and_learns_from_outcomes(tmp_path: Path) -> None:
+    db_dsn = os.getenv(
+        "POSTGRES_TEST_DSN", "postgresql://uditbajoriya@127.0.0.1:5432/brain_alpha_test"
+    )
+    db = Database(db_dsn)
+    try:
+        await db.connect()
+    except Exception as exc:
+        pytest.skip(f"PostgreSQL test database unavailable: {exc}")
+
+    class _FakeOllama:
+        repair_temperature = 0.2
+        model = "fake-critic"
+
+        def __init__(self) -> None:
+            self.prompts: list[str] = []
+
+        async def chat(self, prompt: str, **_kwargs: object) -> dict[str, object]:
+            self.prompts.append(prompt)
+            return {
+                "message": {
+                    "content": json.dumps(
+                        {
+                            "diagnosis": "Short 5d window caused high turnover and low fitness.",
+                            "repairs": [
+                                {
+                                    "strategy_tag": "ts_decay_wrap",
+                                    "expr": "ts_decay_linear(rank(ts_delta(close, 20)), 10)",
+                                    "decay": 12,
+                                    "neutralization": "COUNTRY",  # invalid for USA -> falls back to parent SUBINDUSTRY
+                                },
+                                {
+                                    "strategy_tag": "window_extend",
+                                    "expr": "bad syntax ;;;",  # invalid -> filtered out by validator
+                                },
+                            ],
+                        }
+                    )
+                }
+            }
+
+    try:
+        await db.init_schema(PROJECT_ROOT / "sql" / "schema.sql")
+        async with db.pool.acquire() as conn:
+            await conn.execute(
+                "TRUNCATE critic_episodes, staging_vault, simulations, blueprints, submitted_alphas, powerpool_themes, data_fields, datasets, gateway_state RESTART IDENTITY CASCADE"
+            )
+
+        settings = get_settings()
+        pnl_store = PnLStore(tmp_path / "pnl", window_years=4, min_overlap_days=60)
+        validator = FastExprValidator()
+        fake_ollama = _FakeOllama()
+        funnel = FunnelEngine(settings, db, pnl_store, validator, ollama=fake_ollama)  # type: ignore[arg-type]
+
+        s_json = {
+            "instrumentType": "EQUITY",
+            "region": "USA",
+            "universe": "TOP3000",
+            "delay": 1,
+            "neutralization": "SUBINDUSTRY",
+            "decay": 4,
+            "truncation": 0.08,
+        }
+        bad_expr = "rank(ts_delta(close, 5))"
+        c_bad = canonicalize(bad_expr)
+        sid = await db.enqueue_simulation(
+            {
+                "track": "REGULAR",
+                "stage": 3,
+                "raw_expr": bad_expr,
+                "canonical_abs_hash": c_bad.canonical_abs_hash,
+                "sign_bit": c_bad.sign_bit,
+                "settings_hash": compute_settings_hash(s_json),
+                "settings_json": s_json,
+                "op_count_post_wrap": 2,
+                "unique_field_count_post_wrap": 1,
+            }
+        )
+        assert sid is not None
+        await db.mark_simulation_completed(
+            sid,
+            {
+                "brain_alpha_id": "NEAR_MISS_1",
+                "sharpe": 1.89,
+                "fitness": 0.61,
+                "turnover": 0.82,
+                "two_year_sharpe": 1.45,
+                "is_checks_json": [
+                    {"name": "HIGH_TURNOVER", "result": "FAIL"},
+                    {"name": "LOW_FITNESS", "result": "FAIL"},
+                ],
+                "themes_json": [],
+            },
+        )
+
+        promoted = await funnel.evaluate_stage3_survivors()
+        assert promoted == []
+        assert funnel._last_critic_repairs == 1
+
+        queued_s2 = [
+            q for q in await db.list_simulations_by_status(["QUEUED"]) if q["stage"] == 2
+        ]
+        assert len(queued_s2) == 1
+        child = queued_s2[0]
+        assert child["raw_expr"] == "ts_decay_linear(rank(ts_delta(close, 20)), 10)"
+        assert child["settings_json"]["decay"] == 12
+        # Invalid COUNTRY for USA was rejected; parent SUBINDUSTRY preserved
+        assert child["settings_json"]["neutralization"] == "SUBINDUSTRY"
+
+        # Complete child simulation with improved metrics -> critic resolves & learns reward
+        await db.mark_simulation_completed(
+            child["sim_id"],
+            {
+                "brain_alpha_id": "REPAIRED_1",
+                "sharpe": 2.05,
+                "fitness": 1.22,
+                "turnover": 0.52,
+                "two_year_sharpe": 1.65,
+                "is_checks_json": [
+                    {"name": "HIGH_TURNOVER", "result": "PASS"},
+                    {"name": "LOW_FITNESS", "result": "PASS"},
+                ],
+                "themes_json": [],
+            },
+        )
+        assert funnel.critic is not None
+        learned = await funnel.critic.learn_from_outcomes()
+        assert learned == 1
+
+        lessons = await db.get_critic_lessons(
+            failure_signature="HIGH_TURNOVER+LOW_FITNESS",
+            track="REGULAR",
+            region="USA",
+        )
+        assert len(lessons["strategies"]) == 1
+        assert lessons["strategies"][0]["strategy_tag"] == "ts_decay_wrap"
+        assert float(lessons["strategies"][0]["avg_reward"]) > 0.0
+        assert lessons["best_examples"][0]["child_expr"] == child["raw_expr"]
+    finally:
+        await db.close()

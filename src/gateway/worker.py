@@ -169,6 +169,7 @@ class SimulationWorker:
         stats["sign_flips"] = funnel_rep.stage1_sign_flips_enqueued
         stats["ga_children"] = funnel_rep.stage2_children_enqueued
         stats["stage3_sweeps"] = funnel_rep.stage3_sweeps_enqueued
+        stats["critic_repairs"] = funnel_rep.stage3_critic_repairs_enqueued
         if vault_candidates:
             gate_res = await self.portfolio_gate.evaluate_and_promote(vault_candidates)
             stats["vault_promoted"] = gate_res["promoted"]

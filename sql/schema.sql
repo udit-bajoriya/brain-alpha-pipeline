@@ -209,3 +209,35 @@ CREATE INDEX IF NOT EXISTS idx_simulations_funnel
 -- Phase 3 idempotent schema upgrades for episode-level bandit tracking
 ALTER TABLE blueprints ADD COLUMN IF NOT EXISTS bandit_updated_at TIMESTAMPTZ;
 ALTER TABLE bandit_state ADD COLUMN IF NOT EXISTS episode_count INTEGER NOT NULL DEFAULT 0;
+
+-- Self-learning Stage 3 Ollama critic episodes (tracks diagnosis, repairs & outcome reward)
+CREATE TABLE IF NOT EXISTS critic_episodes (
+    episode_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    parent_sim_id UUID NOT NULL REFERENCES simulations(sim_id),
+    child_sim_id UUID NOT NULL UNIQUE REFERENCES simulations(sim_id),
+    track TEXT NOT NULL CHECK (track IN ('REGULAR', 'POWER_POOL')),
+    region TEXT NOT NULL,
+    failure_signature TEXT NOT NULL,
+    strategy_tag TEXT NOT NULL,
+    diagnosis TEXT NOT NULL DEFAULT '',
+    parent_expr TEXT NOT NULL,
+    child_expr TEXT NOT NULL,
+    parent_sharpe DOUBLE PRECISION,
+    parent_fitness DOUBLE PRECISION,
+    parent_turnover DOUBLE PRECISION,
+    parent_failed_count INTEGER NOT NULL DEFAULT 0,
+    child_sharpe DOUBLE PRECISION,
+    child_fitness DOUBLE PRECISION,
+    child_turnover DOUBLE PRECISION,
+    child_failed_count INTEGER,
+    child_status TEXT,
+    reward DOUBLE PRECISION,
+    resolved BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    resolved_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_critic_episodes_unresolved
+    ON critic_episodes (resolved, created_at);
+CREATE INDEX IF NOT EXISTS idx_critic_episodes_lessons
+    ON critic_episodes (failure_signature, track, resolved, reward DESC);
