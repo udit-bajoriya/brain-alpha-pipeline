@@ -362,7 +362,10 @@ class SimulationWorker:
             repaired_expr = cached_rewrite
         elif self.ollama is not None:
             await self.db.mark_simulation_failed(sim_id, "REPAIRING", error_message)
-            repaired_expr = await self.ollama.repair_expression(sim["raw_expr"], error_message)
+            try:
+                repaired_expr = await self.ollama.repair_expression(sim["raw_expr"], error_message)
+            except Exception:
+                repaired_expr = None
 
         if not repaired_expr:
             await self.db.mark_simulation_failed(sim_id, "DEAD_LETTER", error_message)
