@@ -300,9 +300,9 @@ class SimulationWorker:
 
         for sim, outcome in zip(sims, outcomes):
             status = str(outcome.get("status", "")).upper()
-            if status == "CANCELLED":
+            if status in ("CANCELLED", "TIMEOUT", "RUNNING", "PENDING"):
                 await self.db.mark_simulation_failed(
-                    sim["sim_id"], "QUEUED", "Sibling error caused batch cancellation"
+                    sim["sim_id"], "QUEUED", f"Batch child {status.lower()}; requeued"
                 )
                 stats["requeued"] += 1
                 continue
@@ -335,6 +335,12 @@ class SimulationWorker:
                     self.pnl_store.upsert_returns(region, alpha_id, daily, candidate=True)
             except Exception:
                 pass
+
+        for unmatched in sims[len(outcomes) :]:
+            await self.db.mark_simulation_failed(
+                unmatched["sim_id"], "QUEUED", "Missing child outcome; requeued"
+            )
+            stats["requeued"] += 1
 
     async def _handle_syntax_failure(
         self,

@@ -218,9 +218,9 @@ class MultiSimSubmitter:
         poll_interval_sec: float,
         timeout_sec: float,
     ) -> list[dict[str, Any]]:
-        outcomes: list[dict[str, Any]] = []
         deadline = asyncio.get_running_loop().time() + timeout_sec
-        for child in children:
+
+        async def _poll_one(child: Any) -> dict[str, Any]:
             child_url = (
                 child
                 if isinstance(child, str) and child.startswith("http")
@@ -230,15 +230,16 @@ class MultiSimSubmitter:
             )
             while asyncio.get_running_loop().time() < deadline:
                 resp = await self.auth.request("GET", child_url)
-                if resp.status_code == 200:
+                if resp.status_code == 200 and resp.content:
                     payload = resp.json()
                     status = str(payload.get("status", "COMPLETE")).upper()
                     if status in ("COMPLETE", "WARNING", "ERROR", "FAILED", "CANCELLED"):
-                        outcomes.append(payload)
-                        break
+                        return payload
                 wait_sec = float(resp.headers.get("Retry-After", poll_interval_sec))
                 await asyncio.sleep(max(0.2, wait_sec))
-        return outcomes
+            return {"status": "TIMEOUT", "child": child_url}
+
+        return list(await asyncio.gather(*(_poll_one(c) for c in children)))
 
     async def fetch_alpha_details(self, alpha_id: str) -> dict[str, Any]:
         resp = await self.auth.request("GET", f"/alphas/{alpha_id}")
