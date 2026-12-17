@@ -194,7 +194,7 @@ class MultiSimSubmitter:
                     status = str(raw_status).upper()
 
                 if "children" in data and isinstance(data["children"], list) and data["children"]:
-                    if status in ("COMPLETE", "WARNING", "DONE", "ERROR", "FAILED"):
+                    if status in ("COMPLETE", "WARNING", "DONE", "ERROR", "FAIL", "FAILED"):
                         return await self._collect_children(
                             data["children"],
                             poll_interval_sec=poll_interval_sec,
@@ -203,7 +203,7 @@ class MultiSimSubmitter:
 
                 if status in ("COMPLETE", "WARNING") and (data.get("alpha") or data.get("children")):
                     return [data]
-                if status in ("ERROR", "FAILED"):
+                if status in ("ERROR", "FAIL", "FAILED"):
                     return [data]
 
             wait_sec = float(resp.headers.get("Retry-After", poll_interval_sec))
@@ -233,7 +233,7 @@ class MultiSimSubmitter:
                 if resp.status_code == 200 and resp.content:
                     payload = resp.json()
                     status = str(payload.get("status", "COMPLETE")).upper()
-                    if status in ("COMPLETE", "WARNING", "ERROR", "FAILED", "CANCELLED"):
+                    if status in ("COMPLETE", "WARNING", "ERROR", "FAIL", "FAILED", "CANCELLED"):
                         return payload
                 wait_sec = float(resp.headers.get("Retry-After", poll_interval_sec))
                 await asyncio.sleep(max(0.2, wait_sec))

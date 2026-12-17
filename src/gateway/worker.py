@@ -306,7 +306,7 @@ class SimulationWorker:
                 )
                 stats["requeued"] += 1
                 continue
-            if status in ("ERROR", "FAILED") or not outcome.get("alpha"):
+            if status in ("ERROR", "FAIL", "FAILED") or not outcome.get("alpha"):
                 err_msg = str(outcome.get("message") or outcome.get("detail") or outcome)
                 stats["failed_syntax"] += 1
                 await self._handle_syntax_failure(sim, err_msg, stats)
